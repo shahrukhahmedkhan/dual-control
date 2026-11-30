@@ -204,9 +204,16 @@ func invalidTerminalRead(_ arguments: [String: JSONValue]) {
     #expect(ToolRouter.route(call) == .takeover(reason: "type the Wi-Fi password"))
 }
 
+@Test func requestTakeoverWithCancelRoutesToWithdraw() {
+    let call = IPCRequest(id: "1", tool: "request_takeover", arguments: ["cancel": .bool(true)])
+    #expect(ToolRouter.route(call) == .withdrawTakeover)
+}
+
 @Test(
-    arguments: [[:], ["reason": .string("")], ["reason": .int(1)], ["reason": .string("x"), "y": .null]]
-        as [[String: JSONValue]]
+    arguments: [
+        [:], ["reason": .string("")], ["reason": .int(1)], ["reason": .string("x"), "y": .null],
+        ["cancel": .bool(false)], ["cancel": .string("true")], ["cancel": .bool(true), "reason": .string("x")],
+    ] as [[String: JSONValue]]
 )
 func invalidTakeoverRequests(_ arguments: [String: JSONValue]) {
     guard case .invalid = ToolRouter.route(IPCRequest(id: "1", tool: "request_takeover", arguments: arguments)) else {

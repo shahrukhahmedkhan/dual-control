@@ -37,6 +37,8 @@
         case gitTarget(String)
         /// A flasher's install is not one the owner's toolchain folder vouches for.
         case toolchain(String)
+        /// Uninstall has started: no agent process may make anything in the work area again (D32).
+        case uninstalling
 
         /// Why, for the caller's result.
         public var description: String {
@@ -49,6 +51,7 @@
             case .idfEnvironment(let why): return "idf.py cannot run: \(why)"
             case .gitTarget(let why): return "the repository cannot be made: \(why)"
             case .toolchain(let why): return "the flasher's toolchain cannot be trusted: \(why)"
+            case .uninstalling: return UninstallGate.refusal
             }
         }
     }
@@ -86,6 +89,8 @@
         public let lanForwards: [LANForward]
         /// The model relay (D11): CHANGING processes may reach its port and get its URL and session token.
         public let relay: ModelRelayEndpoint?
+        /// The app's own tmux (`BundledTools.tmux`, D17), which CHANGING may read and run; `nil`: none.
+        public let bundledTmux: String?
         let toolchains: [String]
         let sandboxExec: String
         let runAs: [String]
@@ -97,7 +102,8 @@
             proxy: ProxyEndpoint? = nil,
             systemFolders: [String] = [],
             lanForwards: [LANForward] = [],
-            relay: ModelRelayEndpoint? = nil
+            relay: ModelRelayEndpoint? = nil,
+            bundledTmux: String? = nil
         ) {
             self.init(
                 scope: scope,
@@ -106,7 +112,8 @@
                 proxy: proxy,
                 systemFolders: systemFolders,
                 lanForwards: lanForwards,
-                relay: relay
+                relay: relay,
+                bundledTmux: bundledTmux
             )
         }
 
@@ -118,8 +125,10 @@
             proxy: ProxyEndpoint? = nil,
             systemFolders: [String] = [],
             lanForwards: [LANForward] = [],
-            relay: ModelRelayEndpoint? = nil
+            relay: ModelRelayEndpoint? = nil,
+            bundledTmux: String? = nil
         ) {
+            self.bundledTmux = bundledTmux
             self.scope = scope
             self.toolchains = toolchains
             self.sandboxExec = sandboxExec
@@ -157,13 +166,15 @@
             do {
                 switch kind {
                 case .changing:
+                    // The shared terminal's profile; only it gets the bundled tmux.
                     return try SandboxProfile.changing(
                         scope: scope,
                         proxyPort: proxy?.port,
                         systemFolders: systemFolders,
                         toolchains: toolchains,
                         lanForwards: lanForwards,
-                        relayPort: relay?.port
+                        relayPort: relay?.port,
+                        bundledTmux: bundledTmux
                     )
                 case .flashing(let port):
                     return try SandboxProfile.changing(
@@ -208,6 +219,7 @@
         func argv(_ command: [String], kind: SandboxKind, environment: [String: String]) throws(SandboxError)
             -> [String]
         {
+            guard !UninstallGate.isClosed(scope.workArea) else { throw .uninstalling }
             guard let program = command.first, !program.isEmpty, !program.hasPrefix("-"), !program.contains("="),
                 !command.contains(where: { $0.utf8.contains(0) })
             else { throw .badProgram }

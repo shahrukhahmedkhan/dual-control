@@ -12,6 +12,9 @@ xcuserdata/
 # macOS
 .DS_Store
 
+# Release builds (tools/release)
+/dist/
+
 # Local, never committed
 *.local.*
 .env

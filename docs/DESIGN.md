@@ -18,7 +18,7 @@ The separate user and sandbox-exec run at native speed, use the tools already in
 
 `sandbox-exec` has been deprecated for years but still ships with macOS. Every agent process starts as `[sudo …] /usr/bin/sandbox-exec -p <profile> /usr/bin/env -i … <command>`, so there's no path that runs the command without it. If the binary is gone, the launch fails and nothing runs.
 
-Before anything runs as the agent, the app runs a self-test as the agent (`Sandbox.selfTest()` in `Sources/DualControlSandbox/Sandbox.swift`). It checks that the CHANGING profile can write in the agent's temp folder but not next to the session folder, that the READ-ONLY profile can't write at all, and that a connection to a local port that isn't the proxy's doesn't get through. The test runs when you pick a session folder, when the app starts again with the last one, and when you run Check setup in the Setup sheet. It fails closed:
+Before anything runs as the agent, the app runs a self-test as the agent (`Sandbox.selfTest()` in `Sources/DualControlSandbox/Sandbox.swift`). It checks that the CHANGING profile can write in the agent's temp folder but not next to the session folder, that the READ-ONLY profile can't write at all, and that a connection to a local port that isn't the proxy's doesn't get through. The test runs when you pick a session folder, when the app starts again with the last one, and when you run Check setup in the setup window. It fails closed:
 
 - If `/usr/bin/sandbox-exec` is missing or can't be started, the result is "sandbox-exec could not be started".
 - If it starts but rejects the profile, the result is "the sandbox could not be applied", with the first part of its output.
@@ -26,7 +26,7 @@ Before anything runs as the agent, the app runs a self-test as the agent (`Sandb
 
 Until the self-test passes, the session starts in the state "the sandbox self-test has not run", and on a failure the app keeps the reason. While a reason is set, every command and every executable file write is denied with the rule `sandbox.unavailable` and the reason in the result. Anything already waiting for approval is denied, and the last check right before anything runs refuses everything except the serial tools. The shared terminal isn't started, and a running one is stopped. Only the serial tools keep working, because the app opens the ports itself and no agent process is involved.
 
-You'd notice in a few places: the failed check in the Setup sheet, the reason in every tool result the assistant gets, and a `sandboxChecked` entry in the audit log. The sandbox tests in `swift test` would also fail on that Mac. CI runs them on a pinned `macos-15` runner, so it would only show a change in a newer macOS once the runner is moved up.
+You'd notice in a few places: the failed check in the setup window, the reason in every tool result the assistant gets, and a `sandboxChecked` entry in the audit log. The sandbox tests in `swift test` would also fail on that Mac. CI runs them on a pinned `macos-15` runner, so it would only show a change in a newer macOS once the runner is moved up.
 
 The self-test doesn't check reads. Reads of your home folder are also blocked by Unix permissions, so a Seatbelt that stopped enforcing reads wouldn't open your files to the agent. It would still open things outside your home that the profile now keeps out, like `/Volumes` or `/Users/Shared`.
 

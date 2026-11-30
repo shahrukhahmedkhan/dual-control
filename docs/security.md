@@ -1,7 +1,7 @@
 # How the agent is contained
 
-The full threat model comes with D9. This page lists the walls that exist today, and the risk that is still
-yours.
+This page lists the walls that exist today, and the risk that is still yours. The full threat model, with the
+known gaps, is [THREAT-MODEL.md](THREAT-MODEL.md).
 
 ## The walls
 
@@ -131,9 +131,9 @@ What it doesn't cover:
   through. The real case is GitHub: if a prompt injection hands the agent someone else's token, it can push your
   files to their repository over HTTPS. Uploads to PyPI need `upload.pypi.org`, which is not allowed.
 - **Daemons that make connections for a process** (reached through system services rather than sockets) aren't
-  covered by the socket rule. D9 reviews them.
+  covered by the socket rule. This is an open gap.
 
-### Devices on your network (D7b)
+### Devices on your network
 
 The proxy refuses private addresses, so a board on your Wi-Fi is out of reach until you approve it. The agent
 asks with `net_allow_request`: an IPv4 address in a private range (10/8, 172.16/12, 192.168/16, never ending in .0
@@ -152,7 +152,7 @@ Other processes on your Mac can use a forwarder too, but they can reach the devi
 the sandboxed agent only what you approved. The shared terminal keeps the profile it started with, so it doesn't
 get endpoints approved later.
 
-## Claude Code inside (D11)
+## Claude Code inside
 
 Claude Code can run as `claude-agent` in the shared terminal, so Claude Desktop prompts it with `terminal_send`
 and reads it with `terminal_read`. Only you install it, from the window, as yourself:
@@ -188,7 +188,7 @@ install's hash and signature again.
   headers, adds your key, and talks HTTPS to `api.anthropic.com`. It never follows a redirect.
 - Answers stream back as they arrive. Every request goes to the audit log and the feed (`model`): its model,
   status, bytes and duration, never its body.
-- **Budget (D12e).** The relay reads each answer's `usage` (`message_start.message.usage` and `message_delta.usage`
+- **Budget.** The relay reads each answer's `usage` (`message_start.message.usage` and `message_delta.usage`
   in a stream, `usage` in JSON) as it streams past, without keeping the answer. It prices the usage with a table
   in code that leans high on purpose: each family at its dearest current model, cache writes at the 1-hour
   rate, fast mode doubled, unknown models at the top tier, plus 10%. It adds the cost to the month's spend,
@@ -215,7 +215,7 @@ command and following the approval mode; "always allow" never covers them.
   (milliseconds).
 - Underneath, the kernel profile keeps writes inside the session folder and away from `.git` hooks and config.
 
-**Automatic push of agent branches (D12b).** Off by default, per repository, saved in the app's preferences
+**Automatic push of agent branches.** Off by default, per repository, saved in the app's preferences
 (the agent can't write them); every change is audited.
 
 - It runs only after a successful `git_commit` to a branch named `claude/<plain name>`. It uses exactly the
@@ -233,7 +233,7 @@ command and following the approval mode; "always allow" never covers them.
 - The cap is an economy measure, not a wall: if the remote can't be reached, the last count stands; if it
   was never counted, nothing is refused.
 
-**Credential scan (D12d).** At the end of a session the report lists files in the session folder and the agent's
+**Credential scan.** At the end of a session the report lists files in the session folder and the agent's
 home, changed this session (ctime), whose name or first 256 KiB look like a credential: SSH and PEM private keys,
 key stores, `.netrc`, `.git-credentials`, AWS credentials, Anthropic (`sk-ant-`) and GitHub (`ghp_`, `gho_`,
 `github_pat_`, ...) tokens, AWS access keys, and OAuth JSON (`refresh_token`, `access_token`, `client_secret`). The app
@@ -261,7 +261,7 @@ their hooks and config stay unwritable.
 - Merge commits are refused (rebase first). Which signed commit stands for which agent commit is kept in the
   app's folder, so the next push fast-forwards.
 
-**Keeping a repository current (D13a).** The agent has no credentials, and its own git refuses your repository,
+**Keeping a repository current.** The agent has no credentials, and its own git refuses your repository,
 so it can't fetch. `git_sync(repository, action, branch)` splits the work:
 
 - As you: the remote is read from the repository's config file as data (a plain https or ssh URL, as for Push),
@@ -318,8 +318,9 @@ to the desktop. It's a hidden user with a random password, so it never does.
 - Both profiles end with deny rules for the protected folders, so a session folder that contains one still
   can't reach it. CHANGING denies reading and writing them, and renaming any folder above them. READ-ONLY
   denies writing them.
-- The setup's ACL step also gives `claude-agent` an explicit deny entry on `~/Developer/dual-control`. macOS
-  orders deny entries before allow entries, so the deny wins over the shared Developer folder's allow.
+- Set up also gives `claude-agent` an explicit deny entry on `~/Developer/dual-control`, before any allow entry
+  can reach it, and never gives it an allow entry there. macOS orders deny entries before allow entries, so the
+  deny wins over the shared Developer folder's inherited allow too.
 
 ## Git's silent auto-executors
 

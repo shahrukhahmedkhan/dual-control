@@ -208,6 +208,32 @@
         #expect(try await IPCClient(directory: dir.run).send(IPCRequest(id: "ok", tool: "s")).result?.text == "s:ok")
     }
 
+    /// D21: a shim of another protocol version is answered with the restart hint, and the app hears which version it
+    /// was; a malformed request of the current version is not reported as one.
+    @Test func anotherProtocolVersionIsReported() async throws {
+        let dir = try TempDir()
+        let seen = VersionLog()
+        var configuration = IPCServer.Configuration()
+        configuration.onOtherProtocol = { seen.add($0) }
+        let server = try startServer(dir, configuration: configuration)
+        defer { server.stop() }
+        for request in [#"{"version":2,"call":"s"}"#, #"{"version":1,"id":""}"#, #"{"version":0,"id":"a"}"#] {
+            let connection = try connect(dir)
+            try await write(connection, Array((request + "\n").utf8))
+            _ = try await readResponse(connection)
+        }
+        #expect(seen.versions == [2, 0])
+        #expect(try await IPCClient(directory: dir.run).send(IPCRequest(id: "ok", tool: "s")).result?.text == "s:ok")
+        #expect(seen.versions == [2, 0])
+    }
+
+    private final class VersionLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [Int] = []
+        func add(_ version: Int) { lock.withLock { list.append(version) } }
+        var versions: [Int] { lock.withLock { list } }
+    }
+
     @Test func invalidUTF8IsMalformed() async throws {
         let dir = try TempDir()
         let server = try startServer(dir)

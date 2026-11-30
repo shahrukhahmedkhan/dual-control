@@ -55,13 +55,14 @@ The [threat model](docs/THREAT-MODEL.md) explains what this protects against and
 | Tool | What it does |
 | --- | --- |
 | `status` | Shows the approval mode, who holds the terminal and what is always blocked. |
+| `guide` | Returns a short recipe with exact tool calls for one topic, such as flashing or printing. |
 | `activity` | Returns the recent activity feed. |
 | `run_command` | Runs one program (no shell) as the agent user, in the sandbox. |
 | `job_status` | Shows a background job's state and the last lines of its output. |
 | `job_cancel` | Stops one of the agent's background jobs. |
 | `terminal_send` | Types into the shared terminal. |
 | `terminal_read` | Reads what's in a shared terminal tab. |
-| `request_takeover` | Asks you to take over the shared terminal. |
+| `request_takeover` | Asks you to take over the shared terminal, or withdraws that request. |
 | `claude_code_start` | Starts Claude Code in the shared terminal, as the agent user. |
 | `write_file` | Creates or replaces a file in the session folder. |
 | `apply_patch` | Applies a unified diff to a file in the session folder. |
@@ -78,9 +79,11 @@ The [threat model](docs/THREAT-MODEL.md) explains what this protects against and
 | `serial_close` | Closes a serial port. |
 | `esp_idf_install` | Installs an ESP-IDF release into the protected toolchain folder. |
 
+An AI reading this repository can start with [llms.txt](llms.txt) and the [agent guide](docs/AGENT-GUIDE.md).
+
 ## Tests
 
-`swift test` runs 718 tests in 8 test targets. Most of them are in `DualControlCoreTests` (465), which covers the pure core: the policy engine, approvals, the audit log, the sandbox profiles and the tool definitions. The other seven targets test the macOS parts: the sandbox (162), the socket between the shim and the app (35), the network proxy and model relay (18), the audit files and settings (16), serial ports (12), the terminal view (7) and the shim end to end (3).
+`swift test` runs 737 tests in 8 test targets. Most of them are in `DualControlCoreTests` (471), which covers the pure core: the policy engine, approvals, the audit log, the sandbox profiles and the tool definitions. The other seven targets test the macOS parts: the sandbox (168), the socket between the shim and the app (40), the network proxy and model relay (18), the audit files and settings (18), serial ports (12), the terminal view (7) and the shim end to end (3).
 
 Some tests need things that only a Mac has:
 
@@ -98,25 +101,40 @@ There are two workflows:
 
 ## Install
 
-There are no signed builds yet, so you build it from source.
+Dual Control runs on Apple silicon Macs with macOS 14 or newer.
 
-You need:
+1. Download Dual Control from [Releases](https://github.com/shahrukhahmedkhan/dual-control/releases) (a signed and notarised DMG, from 1.1.6 on; a Homebrew cask, `brew install --cask shahrukhahmedkhan/tap/dual-control`, is to follow). Drag it to Applications and open it.
+2. Click **Set up**. The window lists every change first; macOS asks for your password once.
+3. Click **Connect Claude Desktop**, check the change, then restart Claude Desktop.
+4. Choose a folder under `~/Developer`. Ask Claude: "check Dual Control's status".
 
-- macOS 14 or newer and Xcode 26 or newer (Swift 6.2)
-- tmux from Homebrew (`brew install tmux`) for the shared terminal
-- an admin account, once, to create the `claude-agent` user and add one sudoers line. The app's Setup sheet shows the commands and checks them. It never runs them itself.
-- Claude Desktop or another MCP client that can start a local stdio server
-- for ESP-IDF, Python 3.10 or newer from Homebrew (`brew install python@3.12`)
+If something is wrong, the setup window says what and how to fix it. The same checks run in Terminal: `/Applications/DualControl.app/Contents/Helpers/dualcontrol-shim doctor` for the app from the DMG, or `~/Applications/DualControl.app/Contents/Helpers/dualcontrol-shim doctor` for one built with `tools/install.sh`.
+
+A release updates itself: it checks once a day (or **Check for Updates…**) and installs only when you click. Claude Desktop needs a restart after an update only if the window asks for one. Details are in [docs/USING.md](docs/USING.md#updates).
+
+The core needs nothing from Homebrew: the app carries its own tmux for the shared terminal. Python is needed only for ESP-IDF; click **Install Python** in the window to get a pinned, checked copy (or use Homebrew's). `gh` is needed only for pull requests.
+
+### Building from source
+
+With Xcode 26 or newer (Swift 6.2):
 
 ```sh
 git clone https://github.com/shahrukhahmedkhan/dual-control.git
 cd dual-control
-swift build                    # core + shim
-swift test                     # some tests need tmux and use the real kernel sandbox
-open App/DualControl.xcodeproj # build and run the app
+tools/install.sh               # builds Release, installs ~/Applications/DualControl.app, opens Setup; no sudo
 ```
 
-Then follow [docs/USING.md](docs/USING.md) to create the agent user, pick a session folder and connect your MCP client. There are also guides for [Claude Desktop](docs/claude-desktop.md) and [ESP-IDF](docs/esp-idf.md), and more detail on the security setup in [docs/security.md](docs/security.md).
+`tools/install.sh` checks the Mac, builds from the checkout, asks before it quits a running Dual Control, installs, verifies the signature and opens the app on Setup. It signs with your own Apple Development certificate if `DC_DEVELOPMENT_TEAM` is set to your Team ID, otherwise ad-hoc. An ad-hoc app has no Team ID, so it can trust its shim by your user ID only, and it does not load Sparkle. A build from source never updates itself: run the script again.
+
+To work on it: `swift test` (some tests need tmux, `brew install tmux`, and use the real kernel sandbox), and `open App/DualControl.xcodeproj` to build the DualControlApp scheme; the shim and tmux are built into the app. The first app build downloads the tmux, libevent and jemalloc sources (pinned by SHA-256 in `App/embed-tmux.sh`) and builds tmux; later builds reuse it. `tools/check-bundled-versions.sh` shows the pinned versions next to upstream's.
+
+### Uninstall
+
+**Setup… ▸ Uninstall…** lists everything Set up and the app made, then removes it after one confirmation and one password prompt; your audit logs are kept in `~/Documents/Dual Control logs` unless you choose otherwise. If the app won't open, run `tools/uninstall.sh` (it uses the installed app's own helper, so it needs no Xcode). On macOS 26 the password prompt is not allowed to delete a user, so Uninstall keeps `claude-agent` hidden and ends with one step for you: run `sudo dscl . -delete /Users/claude-agent && rmdir ~/Developer/.dual-control` in Terminal (the window has a Copy button for it; it asks for your password). It deletes only that user, then the folder `~/Developer/.dual-control`, which Uninstall emptied but macOS keeps until the user is gone; `rmdir` removes only an empty folder. Until then that user has no password and no sudo rule, so it cannot log in or act. Details are in [docs/USING.md](docs/USING.md#uninstall).
+
+Signed releases are built, notarised and checked on clean VMs with the scripts in [tools/release](tools/release/README.md). The maintainer runs them with their own Developer ID; CI never signs.
+
+Day-to-day use is in [docs/USING.md](docs/USING.md). There are also guides for [Claude Desktop](docs/claude-desktop.md) and [ESP-IDF](docs/esp-idf.md), and more detail on the security setup in [docs/security.md](docs/security.md).
 
 ## Limitations
 

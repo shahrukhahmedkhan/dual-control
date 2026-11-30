@@ -22,12 +22,23 @@ struct ContentView: View {
                     .textSelection(.enabled)
             }
             header
+            if let other = model.otherShimProtocol {
+                Label(
+                    "Restart Claude Desktop: it still runs the Dual Control connector from before the update "
+                        + "(protocol \(other); this app speaks \(IPCProtocol.version)). Quit it with ⌘Q and open it "
+                        + "again; until then its calls are refused.",
+                    systemImage: "arrow.triangle.2.circlepath"
+                )
+                .foregroundStyle(.orange)
+                .textSelection(.enabled)
+            }
             resumeBanner
             scopeRow
             sandboxRow
             serialRow
             networkRow
             claudeCodeRow
+            pythonRow
             reviewRow
             repositoriesRow
             modeRow
@@ -41,7 +52,13 @@ struct ContentView: View {
         .padding(20)
         .frame(minWidth: 860, minHeight: 860)
         .sheet(isPresented: $showingRules) { RulesSheet(model: model) }
-        .sheet(isPresented: $showingSetup) { SetupSheet(model: model) }
+        .sheet(isPresented: $showingSetup) { SetupSheet(model: model, chooseFolder: chooseSessionFolder) }
+        // tools/install.sh opens the app with --show-setup (D21), so a fresh install lands on Setup.
+        .onAppear { if CommandLine.arguments.contains("--show-setup") { showingSetup = true } }
+        // A Mac that is not set up yet gets the setup screen once, by itself.
+        .onChange(of: model.setup.report) { old, new in
+            if old == nil, new != nil, model.setup.setUpState != .done { showingSetup = true }
+        }
         .sheet(isPresented: $showingModelKey) { ModelKeySheet(model: model) }
         .sheet(
             isPresented: Binding(
@@ -203,6 +220,35 @@ struct ContentView: View {
                         .help("Type the fixed launch line into the agent's terminal")
                 }
                 if let message = model.claudeCodeMessage {
+                    Text(message).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    /// The owner's Python for `esp_idf_install` (D17): installed like Claude Code, from one pinned release.
+    @ViewBuilder private var pythonRow: some View {
+        if model.supervisor.scope != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    Text("Python for ESP-IDF:")
+                    if model.pythonInstalled {
+                        Text(PythonToolchain.version).font(.system(.body, design: .monospaced))
+                    } else {
+                        Text("not installed").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(model.isInstallingPython ? "Installing…" : (model.pythonInstalled ? "Reinstall" : "Install"))
+                    {
+                        model.installPython()
+                    }
+                    .disabled(model.isInstallingPython)
+                    .help(
+                        "Download Python \(PythonToolchain.version) (python-build-standalone \(PythonToolchain.release)), "
+                            + "check its pinned SHA-256, and lock it"
+                    )
+                }
+                if let message = model.pythonMessage {
                     Text(message).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
@@ -374,13 +420,21 @@ struct ContentView: View {
         }
     }
 
+    /// Claude's takeover request, if one is pending: it blocks every agent call, so it is listed with the approvals.
+    private var takeoverReason: String? {
+        guard case .takeoverRequested(let reason) = model.supervisor.engine.baton else { return nil }
+        return reason
+    }
+
     @ViewBuilder private var approvals: some View {
-        Text("Waiting for approval (\(model.supervisor.pending.count))").font(.headline)
-        if model.supervisor.pending.isEmpty {
+        let waiting = model.supervisor.pending.count + (takeoverReason == nil ? 0 : 1)
+        Text("Waiting for approval (\(waiting))").font(.headline)
+        if waiting == 0 {
             Text("Nothing is waiting.").foregroundStyle(.secondary)
         } else {
             ScrollView {
                 VStack(spacing: 10) {
+                    if let takeoverReason { TakeoverRequestCard(reason: takeoverReason, model: model) }
                     ForEach(model.supervisor.pending) { ApprovalCard(approval: $0, model: model) }
                 }
             }
@@ -532,6 +586,37 @@ struct ApprovalCard: View {
 
     static func tierColor(_ tier: RiskTier) -> Color {
         tier == .changing ? .orange : .red
+    }
+}
+
+/// Claude's pending takeover request (D15b), with the same two answers as the shared terminal's buttons.
+struct TakeoverRequestCard: View {
+    let reason: String
+    let model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("request_takeover").font(.headline)
+                Spacer()
+                Text("Claude's calls are denied until you answer").foregroundStyle(.secondary)
+            }
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+                GridRow {
+                    Text("Reason").foregroundStyle(.secondary)
+                    Text(reason).textSelection(.enabled)
+                }
+            }
+            HStack {
+                Button("Take over", action: model.takeOver)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.supervisor.scope == nil)
+                Button("Decline", action: model.declineTakeover)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.5)))
     }
 }
 

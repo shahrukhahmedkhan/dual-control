@@ -22,3 +22,16 @@ import Testing
     #expect(!versions.isEmpty)
     #expect(Set(versions) == [DualControlCore.version])
 }
+
+/// Sparkle compares CFBundleVersion, so it follows MARKETING_VERSION in every configuration (D21). A constant would
+/// make every release look like the one installed.
+@Test func bundleVersionFollowsMarketingVersion() throws {
+    let project = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("App/DualControl.xcodeproj/project.pbxproj")
+    let lines = try String(contentsOf: project, encoding: .utf8).split(separator: "\n")
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+    let builds = lines.filter { $0.hasPrefix("CURRENT_PROJECT_VERSION = ") }
+    #expect(builds.count == 2)
+    #expect(Set(builds) == [#"CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";"#])
+}

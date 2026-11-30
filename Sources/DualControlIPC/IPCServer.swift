@@ -25,6 +25,8 @@
             public var peerUID: @Sendable (Int32) -> uid_t? = { PeerCredentials.uid(of: $0) }
             /// The only uid allowed to connect.
             public var allowedUID: uid_t = getuid()
+            /// Told the protocol version of a shim that speaks another one (D21), after it was answered.
+            public var onOtherProtocol: @Sendable (Int) -> Void = { _ in }
 
             /// Defaults.
             public init() {}
@@ -196,6 +198,9 @@
                 switch IPCProtocol.decodeRequest(Data(line)) {
                 case .failure(let failure):
                     reply(IPCResponse(id: "", failure: failure), connection)
+                    if failure.code == .unsupportedVersion, let other = IPCProtocol.peerVersion(Data(line)) {
+                        configuration.onOtherProtocol(other)
+                    }
                     return
                 case .success(let request):
                     let caller = IPCCaller(connection)

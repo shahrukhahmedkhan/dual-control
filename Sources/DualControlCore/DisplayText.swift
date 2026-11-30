@@ -32,6 +32,13 @@ public enum DisplayText {
         text.unicodeScalars.map(escape).joined()
     }
 
+    /// A script's output as escaped lines, without empty ones. macOS's admin prompt (`do shell script`) turns line
+    /// ends into `\r`, so `\r`, `\n` and `\r\n` all end a line.
+    public static func lines(_ text: String) -> [String] {
+        text.unicodeScalars.split { $0 == "\r" || $0 == "\n" }.map { escaped(String(String.UnicodeScalarView($0))) }
+            .filter { $0.contains { $0 != " " } }
+    }
+
     static func escape(_ scalar: Unicode.Scalar) -> String {
         switch scalar {
         case "\\": return "\\\\"

@@ -17,7 +17,7 @@
     /// The hard ceiling on disk: `<owner home>/Developer`, resolved at launch. Not configurable.
     public enum DeveloperCeiling {
         /// The home folder of the user running the app, from the password database. `$HOME` is not trusted.
-        static func ownerHome() -> String? {
+        public static func ownerHome() -> String? {
             guard let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir else { return nil }
             return String(cString: directory)
         }

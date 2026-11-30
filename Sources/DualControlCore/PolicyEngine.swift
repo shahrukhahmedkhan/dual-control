@@ -138,7 +138,9 @@ public enum Baton: Sendable, Equatable {
         switch (self, event) {
         case (.claude, .claudeRequestsTakeover(let reason)): return .takeoverRequested(reason: reason)
         case (.claude, .ownerTakesOver), (.takeoverRequested, .ownerTakesOver): return .owner
-        case (.takeoverRequested, .ownerDeclinesTakeover), (.owner, .ownerHandsBack): return .claude
+        case (.takeoverRequested, .ownerDeclinesTakeover), (.takeoverRequested, .claudeWithdrawsTakeover),
+            (.takeoverRequested, .takeoverRequestLapses), (.owner, .ownerHandsBack):
+            return .claude
         default: return nil
         }
     }
@@ -154,6 +156,10 @@ public enum BatonEvent: Sendable, Equatable {
     case ownerHandsBack
     /// The owner declines Claude's takeover request.
     case ownerDeclinesTakeover
+    /// Claude withdraws its own takeover request.
+    case claudeWithdrawsTakeover
+    /// The takeover request no longer applies: it was asked for another session folder.
+    case takeoverRequestLapses
 }
 
 /// Counts every time the owner had to step in (UX-001).

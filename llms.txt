@@ -1,0 +1,17 @@
+# Dual Control
+
+> A macOS app that lets an AI assistant (through MCP) run commands, flash and watch boards, reach devices on the local network and prepare git branches, as an unprivileged user in a kernel sandbox, under the owner's approval.
+
+If you are an AI connected to Dual Control, start with the agent guide: what you can achieve and the exact tool calls for it. The same recipes come from the `guide` tool.
+
+## Docs
+
+- [Agent guide](docs/AGENT-GUIDE.md): recipes with exact tool calls (flashing, serial, LAN devices, printing, git and pull requests, long jobs, takeover, Claude Code, limits)
+- [Using Dual Control](docs/USING.md): a supervised session from the owner's side
+- [Claude Desktop](docs/claude-desktop.md): connecting the MCP server and how each tool behaves
+- [Security](docs/security.md): the walls and why they are there
+
+## Optional
+
+- [Threat model](docs/THREAT-MODEL.md): what Dual Control protects against and what it does not
+- [ESP-IDF](docs/esp-idf.md): the protected toolchain install and recognised flashers

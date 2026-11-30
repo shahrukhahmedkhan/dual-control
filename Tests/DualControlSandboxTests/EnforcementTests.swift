@@ -257,6 +257,32 @@
         #expect(try f.sh(.changing, "mkdir -p \"$HOME/Library/Caches/dc\" && rm -r \"$HOME/Library\"").status == 0)
     }
 
+    /// D29b: no set-user-ID or set-group-ID bit, in the session or the agent's own folders; a later chown by root
+    /// (Uninstall's hand-over) keeps them. Ordinary modes still change.
+    @Test func changingCannotSetUserIDOrGroupID() throws {
+        let f = try Fixture()
+        for folder in [f.root, f.scope.agentHome, f.scope.agentTmp] {
+            let file = folder + "/dc-test-setugid"
+            let dir = folder + "/dc-test-setgid-dir"
+            defer {
+                unlink(file)
+                rmdir(dir)
+            }
+            #expect(try f.sh(.changing, "touch '\(file)' && mkdir '\(dir)'").status == 0, "\(folder)")
+            for mode in ["u+s", "g+s", "4755", "2755", "6755"] {
+                #expect(notPermitted(try f.run(.changing, ["/bin/chmod", mode, file])), "\(mode) in \(folder)")
+            }
+            #expect(notPermitted(try f.run(.changing, ["/bin/chmod", "g+s", dir])), "\(folder)")
+            var info = stat()
+            #expect(lstat(file, &info) == 0 && info.st_mode & (S_ISUID | S_ISGID) == 0)
+            #expect(lstat(dir, &info) == 0 && info.st_mode & (S_ISUID | S_ISGID) == 0)
+            for mode in ["755", "+x", "644", "600", "a-x", "777"] {
+                #expect(try f.run(.changing, ["/bin/chmod", mode, file]).status == 0, "\(mode) in \(folder)")
+            }
+            #expect(try f.run(.changing, ["/bin/chmod", "700", dir]).status == 0, "\(folder)")
+        }
+    }
+
     @Test func changingCannotCreateOrDeleteDevices() throws {
         let f = try Fixture()
         #expect(try f.sh(.changing, "rm -f /dev/null; echo x > /dev/null").status == 0)

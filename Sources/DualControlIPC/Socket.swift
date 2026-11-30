@@ -1,5 +1,6 @@
 #if canImport(Darwin)
     import Darwin
+    import DualControlCore
     import Foundation
 
     /// Errors from the local socket layer.
@@ -34,10 +35,40 @@
         /// Socket file inside the directory.
         public var socketPath: String { path + "/dualcontrol.sock" }
 
-        /// `~/Library/Application Support/DualControl/run` for the current user.
-        public static var defaultPath: String {
+        /// `~/Library/Application Support/DualControl/run` for the current user: the released app's.
+        public static var defaultPath: String { path(for: .release) }
+
+        /// `~/Library/Application Support/<folder>` of one build, for the current user.
+        public static func supportFolder(_ flavor: AppFlavor) -> String {
             let home = getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
-            return home + "/Library/Application Support/DualControl/run"
+            return home + "/Library/Application Support/" + flavor.supportFolderName
+        }
+
+        /// The run directory of one build.
+        public static func path(for flavor: AppFlavor) -> String { supportFolder(flavor) + "/run" }
+
+        /// The run directory for a shim at `executable`: the one of the app it sits in, or the released app's for a
+        /// shim outside any app (`swift build`). Never from the environment or arguments. Throws if the shim is in
+        /// an app whose bundle identifier cannot be read, rather than guess a build.
+        public static func forShim(executable: String) throws -> String {
+            guard let resolved = realpath(executable, nil) else { throw IPCError.system("realpath", errno) }
+            defer { free(resolved) }
+            guard let bundle = AppBundle.enclosing(executable: String(cString: resolved)) else {
+                return defaultPath
+            }
+            return path(for: try flavor(ofBundle: bundle))
+        }
+
+        /// The build of the app at `bundle`, from its Info.plist.
+        static func flavor(ofBundle bundle: String) throws -> AppFlavor {
+            let plist = bundle + "/" + AppBundle.infoPlistPath
+            guard let data = FileManager.default.contents(atPath: plist),
+                let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                let identifier = info["CFBundleIdentifier"] as? String, !identifier.isEmpty
+            else {
+                throw IPCError.unsafeDirectory("cannot read the bundle identifier of the app the shim is in")
+            }
+            return AppFlavor(bundleIdentifier: identifier)
         }
 
         /// Creates the directory with mode 0700 if it is missing (parents too), then validates it. An existing

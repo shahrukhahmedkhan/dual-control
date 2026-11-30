@@ -320,6 +320,18 @@ private let protectedScope = try? SessionScope(
     }
 }
 
+/// D29b: set-user-ID and set-group-ID bits cannot be set in any profile that writes, after every allow.
+@Test func noProfileThatWritesMaySetUserIDOrGroupID() throws {
+    let scope = try #require(scope)
+    for profile in [
+        lines(try SandboxProfile.changing(scope: scope)), lines(try SandboxProfile.installing(scope: scope)),
+    ] {
+        let deny = try #require(profile.firstIndex(of: SandboxProfile.setugidDeny))
+        #expect(!profile[(deny + 1)...].contains { $0.hasPrefix("(allow") })
+    }
+    #expect(SandboxProfile.setugidDeny == "(deny file-write-mode (file-mode #o6000))")
+}
+
 // MARK: - The agent's own Darwin temp and cache folders (D9c)
 
 private let darwinTemp = "/private/var/folders/qq/abc123_0000gp/T"
@@ -353,4 +365,63 @@ func onlyDarwinTempAndCacheFoldersCanBeOpened(_ folder: String) throws {
     #expect(throws: SandboxProfile.Error.self) {
         try SandboxProfile.changing(scope: scope, systemFolders: [folder])
     }
+}
+
+// MARK: - The bundled tmux (D17)
+
+private let bundledTmux = "/Users/o/Applications/DualControl.app/Contents/Helpers/tmux"
+
+@Test func changingReadsAndRunsOnlyTheBundledTmux() throws {
+    let profile = lines(try SandboxProfile.changing(scope: #require(scope), bundledTmux: bundledTmux))
+    let hideHome = try #require(position(#"(deny file-read* (subpath "/Users/o"))"#, in: profile))
+    // The one file, not the bundle or its Helpers folder: the agent never reads the shim or anything else in it.
+    let allow = try #require(position(#"(allow file-read* process-exec (literal "\#(bundledTmux)"))"#, in: profile))
+    #expect(allow > hideHome)
+    let metadata =
+        #"(allow file-read-metadata (literal "/Users") (literal "/Users/o") (literal "/Users/o/Applications") "#
+        + #"(literal "/Users/o/Applications/DualControl.app") "#
+        + #"(literal "/Users/o/Applications/DualControl.app/Contents") "#
+        + #"(literal "/Users/o/Applications/DualControl.app/Contents/Helpers"))"#
+    #expect(try #require(position(metadata, in: profile)) > hideHome)
+    #expect(profile.filter { $0.contains("DualControl.app") }.count == 3)
+    // Nothing after the bundle's write deny may allow anything, so no allow can reach it.
+    let deny = try #require(
+        position(#"(deny file-write* (subpath "/Users/o/Applications/DualControl.app"))"#, in: profile)
+    )
+    #expect(!profile[(deny + 1)...].contains { $0.hasPrefix("(allow") })
+}
+
+@Test func changingWithoutTheBundledTmuxNamesNoBundle() throws {
+    let profile = try SandboxProfile.changing(scope: #require(scope))
+    #expect(!profile.contains("/Contents/"))
+    #expect(!profile.contains("process-exec"))
+}
+
+@Test(
+    arguments: [
+        // Not the bundle's tmux.
+        "/Users/o/Applications/tmux", "/Users/o/Applications/DualControl.app/Contents/Helpers/dualcontrol-shim",
+        "/Users/o/Applications/DualControl.app/Contents/MacOS/tmux", "/Users/o/Applications/.app/Contents/Helpers/tmux",
+        "/Users/o/Applications/DualControl.app/Contents/Helpers/tmux/x",
+        // Somewhere the agent can write, or that is protected.
+        "/Users/o/Developer/team/p/DualControl.app/Contents/Helpers/tmux",
+        "/Users/o/Developer/.dual-control/agent-home/D.app/Contents/Helpers/tmux",
+        "/Users/o/Developer/D.app/Contents/Helpers/tmux",
+        // Not canonical, or not quotable.
+        "Applications/DualControl.app/Contents/Helpers/tmux", "/Users/o/../o/D.app/Contents/Helpers/tmux",
+        "/Users/o/A\"b.app/Contents/Helpers/tmux", "",
+    ]
+)
+func onlyABundlesOwnTmuxOutsideTheDeveloperFolderIsAllowed(_ path: String) throws {
+    let scope = try #require(scope)
+    #expect(throws: SandboxProfile.Error.self) {
+        try SandboxProfile.changing(scope: scope, bundledTmux: path)
+    }
+}
+
+@Test func theBundledTmuxCanSitInTheSystemApplicationsFolder() throws {
+    let tmux = "/Applications/DualControl.app/Contents/Helpers/tmux"
+    let profile = lines(try SandboxProfile.changing(scope: #require(scope), bundledTmux: tmux))
+    #expect(profile.contains(#"(allow file-read* process-exec (literal "\#(tmux)"))"#))
+    #expect(profile.contains(#"(deny file-write* (subpath "/Applications/DualControl.app"))"#))
 }

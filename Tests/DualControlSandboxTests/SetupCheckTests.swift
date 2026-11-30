@@ -124,7 +124,38 @@
         #expect(items.map(\.id) == ["user", "home", "groups", "sudo", "acl", "acl-deny", "folders", "tmux", "sandbox"])
         #expect(items.allSatisfy { !$0.passed })
         #expect(items.allSatisfy { !$0.detail.isEmpty })
-        #expect(SetupCheck().runAs == SetupGuide.runAsAgent)
+        #expect(SetupCheck(bundle: nil).runAs == SetupGuide.runAsAgent)
+    }
+
+    /// D17: the terminal's tmux is the app's own; there is no other to fall back to.
+    @Test func tmuxIsTheOneInTheApp() throws {
+        #expect(SetupCheck(bundle: "/Applications/D.app").tmux == "/Applications/D.app/Contents/Helpers/tmux")
+        let outside = SetupCheck(agent: "dc-test-no-such-user").run(ceiling: nil, scope: nil)
+        let item = try #require(outside.first { $0.id == "tmux" })
+        #expect(!item.passed && item.detail.contains("Dual Control.app"))
+    }
+
+    /// D16: everything but the self-test is checked before a session folder is chosen.
+    @Test func onlyTheSelfTestWaitsForASessionFolder() throws {
+        let base = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(atPath: base) }
+        try FileManager.default.createDirectory(
+            atPath: base + "/Developer/.dual-control/agent-home",
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            atPath: base + "/Developer/.dual-control/tmp",
+            withIntermediateDirectories: true
+        )
+        #expect(try chmod(["+a", "_www allow \(SetupGuide.aclRights)", base + "/Developer"]) == 0)
+        let items = SetupCheck(agent: "_www").run(ceiling: base + "/Developer", scope: nil)
+        let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        #expect(byID["acl"]?.passed == true)
+        #expect(byID["folders"]?.passed == true)
+        #expect(byID["acl-deny"]?.passed == true)
+        #expect(items.filter { $0.detail.contains("session folder") }.map(\.id) == ["sandbox"])
+        let none = SetupCheck(agent: "_www").run(ceiling: nil, scope: nil)
+        #expect(none.first { $0.id == "acl" }?.detail.contains("Developer folder") == true)
     }
 
     @Test func withoutASessionFolderTheSandboxIsNotChecked() {

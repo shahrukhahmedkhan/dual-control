@@ -7,12 +7,45 @@ instructions itself, and forwards every tool call to the Dual Control app over a
 
 ## Before you start
 
-- The Dual Control app is built and open, **Check setup** is all green, and a session folder is chosen.
+- The Dual Control app is open and the **Set up** step in its setup window is green.
 - Commands run as `claude-agent` in the session folder, inside the kernel sandbox. See [security.md](security.md).
 
-## 1. Build and install the shim
+## 1. Connect
 
-From the repository folder:
+The shim ships inside the app, at `DualControl.app/Contents/Helpers/dualcontrol-shim`, signed with it and
+updated with it. In the setup window, click **Connect Claude Desktop**. It reads
+`~/Library/Application Support/Claude/claude_desktop_config.json` and shows the one change it will make: the
+`dual-control` entry under `mcpServers`, pointed at this app's shim. **Write the change** then:
+
+- adds or replaces only that entry. Every other byte of the file stays as it is, other servers and their keys
+  included, and the change shown never includes them;
+- keeps the old file next to it as `claude_desktop_config.json.bak-<date>`;
+- writes the new file in one step, with the same permissions.
+
+It refuses a file that isn't plain JSON, has a key twice, is a link, belongs to another user, or changed after
+the change was shown; then nothing is written and the window says how to fix it. If Claude Desktop already runs
+this shim, nothing is written. **Restart Claude Desktop** (⌘Q, then open it again) only when the window says so:
+that is when the path actually changed. If you move the app, the step turns red again and offers the new path.
+
+Claude Desktop runs whatever file the config points to, as you. So Connect is offered only if the app is safe to
+point at:
+
+- Nobody but you or an admin can change the app, the shim or the folder holding the app. An app under
+  `~/Developer`, which the agent user can write, is refused.
+- The app runs from where it will stay. A copy opened straight from a disk image or the Downloads folder is
+  refused ("Move Dual Control to Applications"), because macOS may run it from a temporary path.
+
+Use `/Applications` or `~/Applications`. The DMG puts it in `/Applications`; `tools/install.sh` installs it as
+`~/Applications/DualControl.app`. After an update, the path stays the same.
+
+A Debug build from Xcode is called "Dual Control (Debug)". It has its own bundle id and its own socket in
+`~/Library/Application Support/DualControl-Debug/run/`, so its shim only ever reaches the Debug app, and the
+released app's shim never reaches a Debug copy. Only one Dual Control runs at a time, whichever build: a second
+one hands over to the first.
+
+### Without Xcode, from source
+
+If you only build the Swift package, install the shim it builds into a folder only your user can write:
 
 ```sh
 swift build -c release --product dualcontrol-shim
@@ -21,21 +54,22 @@ install -m 0755 "$(swift build -c release --show-bin-path)/dualcontrol-shim" ~/.
 ls -l ~/.local/bin/dualcontrol-shim   # owned by you, -rwxr-xr-x
 ```
 
-Claude Desktop runs whatever file the config points to, so keep the shim in a folder only your user can write.
-Never put it under `~/Developer`, which the agent user can write. After you pull a new version, run the same
-commands again and restart Claude Desktop.
+A shim outside an app talks to the released app's socket. Never put it under `~/Developer`. After you pull a new
+version, run the same commands again and restart Claude Desktop.
 
-## 2. Add the server to Claude Desktop
+## 2. By hand, if you prefer
 
 Open Claude Desktop → Settings → Developer → Edit Config. This opens
 `~/Library/Application Support/Claude/claude_desktop_config.json`. Add a `dual-control` entry to `mcpServers`
-(keep any other servers you already have), with the absolute path to the shim:
+(keep any other servers you already have), with the absolute path to the shim. The example is the app from the DMG;
+for one built with `tools/install.sh`, use `/Users/<you>/Applications/DualControl.app/Contents/Helpers/dualcontrol-shim`
+(the config doesn't expand `~`):
 
 ```json
 {
   "mcpServers": {
     "dual-control": {
-      "command": "/Users/YOUR-USER/.local/bin/dualcontrol-shim",
+      "command": "/Applications/DualControl.app/Contents/Helpers/dualcontrol-shim",
       "args": []
     }
   }
@@ -43,7 +77,8 @@ Open Claude Desktop → Settings → Developer → Edit Config. This opens
 ```
 
 The shim takes no arguments and needs no environment variables. Quit Claude Desktop completely (⌘Q) and open it
-again.
+again. `dualcontrol-shim doctor` (run in Terminal, it prints the setup checks and doesn't start MCP) tells you
+whether the config points at this shim.
 
 ## 3. Check it
 
@@ -99,6 +134,9 @@ Use labelled test commands, so they're easy to spot in the feed and the audit lo
   `job_status` to see the state (waiting, running, done, denied or killed), the outcome, the duration and the
   last lines of output, and `job_cancel` to stop the job. Jobs end with Stop and quitting like everything else.
   They don't need Claude to stay connected, and they're forgotten when the app quits.
+- The instructions open with what Claude can achieve here, and `guide` returns a recipe with the exact tool calls
+  for one topic (overview, flashing, serial, lan-devices, printing, git-and-prs, long-jobs, takeover, claude-code,
+  limits). It's read-only and grants nothing. The same recipes are in [AGENT-GUIDE.md](AGENT-GUIDE.md).
 - `activity` returns the recent feed as the window shows it (time, tool, summary, decision, outcome, rule), so
   Claude can check how a call ended without asking you.
 - Serial ports are opened by the app itself, as you, not by the agent: nothing runs as `claude-agent` for them.

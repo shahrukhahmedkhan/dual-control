@@ -1,22 +1,23 @@
-/// The admin steps the owner runs once to create the agent user (ISO-001). The app only shows these commands, with
-/// the owner's name filled in at runtime; it never runs them or keeps a password.
+/// The one-time agent setup (ISO-001) for one owner, as text: what it changes, shown before macOS asks for the
+/// password, and the one command that runs the bundled root script (D16). The owner's name and home are validated
+/// here and reach root only as quoted arguments, never as script text. The app never sees the password.
 public struct SetupGuide: Sendable, Equatable {
-    /// One step: what it does and the command to paste into Terminal.
-    public struct Step: Sendable, Equatable, Identifiable {
+    /// One change, as the setup window lists it.
+    public struct Change: Sendable, Equatable, Identifiable {
         /// Stable identifier.
         public let id: String
         /// Short title.
         public let title: String
-        /// What the step does and why.
-        public let explanation: String
-        /// The exact command.
-        public let command: String
+        /// Exactly what changes.
+        public let detail: String
     }
 
     /// The prefix that runs a command as the agent; sudoers allows only sandbox-exec after it.
     public static let runAsAgent = ["/usr/bin/sudo", "-n", "-u", AgentEnvironment.user, "--"]
     /// Where the sudoers rule is installed.
     public static let sudoersPath = "/etc/sudoers.d/dualcontrol"
+    /// The root script's name in the app's Resources.
+    public static let scriptName = "setup-agent.sh"
     /// What the agent may do in the Developer folder. It can never change permissions or owners.
     public static let aclRights =
         "list,add_file,search,add_subdirectory,delete_child,read,write,append,execute,delete,"
@@ -27,12 +28,13 @@ public struct SetupGuide: Sendable, Equatable {
     /// The owner's home folder.
     public let ownerHome: String
 
-    /// A guide for the owner, or `nil` if the name is not a plain short user name (it goes into shell commands
-    /// and sudoers) or the home is not an absolute, canonical path.
+    /// A guide for the owner, or `nil` if the name is not a plain short user name (it goes into sudoers) or the home
+    /// is not an absolute, canonical path without control characters.
     public init?(ownerUser: String, ownerHome: String) {
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789_.-")
         guard !ownerUser.isEmpty, ownerUser.count <= 32, ownerUser.allSatisfy(allowed.contains),
             !ownerUser.hasPrefix("-"), !["root", AgentEnvironment.user, "all"].contains(ownerUser),
+            !ownerHome.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }),
             SessionScope.developerCeiling(ownerHome: ownerHome) != nil
         else { return nil }
         self.ownerUser = ownerUser
@@ -42,6 +44,8 @@ public struct SetupGuide: Sendable, Equatable {
     /// The owner's Developer folder (the ceiling, not resolved).
     public var developer: String { ownerHome + "/" + SessionScope.ceilingFolderName }
     var workArea: String { developer + "/" + SessionScope.workAreaFolderName }
+    /// The agent's home.
+    public var agentHome: String { workArea + "/agent-home" }
     /// The Dual Control repo folder, which the agent is denied by ACL as well as by the sandbox.
     var protectedRepo: String { developer + "/" + SessionScope.protectedFolderName }
 
@@ -50,51 +54,74 @@ public struct SetupGuide: Sendable, Equatable {
         "\(ownerUser) ALL=(\(AgentEnvironment.user)) NOPASSWD: /usr/bin/sandbox-exec"
     }
 
-    /// The steps, in order.
-    public var steps: [Step] {
+    /// Everything Set up changes, in the order it happens. The first two need the admin prompt; the rest run as
+    /// the owner.
+    public var changes: [Change] {
         let agent = AgentEnvironment.user
         return [
-            Step(
+            Change(
                 id: "user",
-                title: "Create the agent user",
-                explanation: "A hidden standard user (not an admin) with a random password nobody needs to know. "
-                    + "Its home is inside your Developer folder.",
-                command: "sudo /usr/sbin/sysadminctl -addUser \(agent) -fullName 'Claude Agent' "
-                    + #"-password "$(/usr/bin/openssl rand -base64 32)" "#
-                    + "-home \(Self.quoted(workArea + "/agent-home")) -shell /bin/zsh"
-                    + " && sudo /usr/bin/dscl . -create /Users/\(agent) IsHidden 1"
+                title: "A hidden standard user, \(agent)",
+                detail: "Not an admin, no usable password, hidden from the login window. Its home is "
+                    + "\(agentHome). If \(agent) already exists, it is checked and left as it is."
             ),
-            Step(
-                id: "folders",
-                title: "Create the agent's work area",
-                explanation: "Its HOME and TMPDIR. You own them; the agent gets access through the next step.",
-                command: "/bin/mkdir -p \(Self.quoted(workArea + "/agent-home")) \(Self.quoted(workArea + "/tmp"))"
-            ),
-            Step(
-                id: "acl",
-                title: "Share the Developer folder with the agent",
-                explanation: "Lets the agent read and write in your Developer folder, including new files. The "
-                    + "sandbox narrows that to the session folder; the agent can never change permissions. The "
-                    + "Dual Control folder gets a deny entry for the agent, which wins over the allow. On a big "
-                    + "folder tree this can take a while.",
-                command: "/bin/chmod -R +a \(Self.quoted("\(agent) allow \(Self.aclRights)")) \(Self.quoted(developer))"
-                    + " && { [ ! -d \(Self.quoted(protectedRepo)) ] || /bin/chmod -R +a "
-                    + "\(Self.quoted("\(agent) deny \(Self.aclRights)")) \(Self.quoted(protectedRepo)); }"
-            ),
-            Step(
+            Change(
                 id: "sudoers",
-                title: "Let Dual Control start sandboxed processes as the agent",
-                explanation: "One sudoers rule: you may run sandbox-exec as \(agent), without a password, and "
-                    + "nothing else. It is checked with visudo before it is installed.",
-                command: #"f="$(/usr/bin/mktemp)" && printf '%s\n' "# + Self.quoted(sudoersLine) + #" > "$f""#
-                    + #" && sudo /usr/sbin/visudo -cf "$f""#
-                    + #" && sudo /usr/bin/install -m 0440 -o root -g wheel "$f" \#(Self.sudoersPath)"#
-                    + #"; rm -f "$f"; sudo /usr/sbin/visudo -c"#
+                title: "One sudoers rule, in \(Self.sudoersPath)",
+                detail: "\(sudoersLine)\nYou may start sandboxed processes as \(agent), and nothing else. The agent "
+                    + "gets no sudo rights. The rule is checked with visudo before it is installed."
+            ),
+            Change(
+                id: "folders",
+                title: "The agent's work area",
+                detail: "\(agentHome) and \(workArea)/tmp, owned by you."
+            ),
+            Change(
+                id: "acl",
+                title: "Your Developer folder, shared with \(agent)",
+                detail: "An ACL lets \(agent) read and write in \(developer), never change permissions or owners. "
+                    + "The kernel sandbox narrows that to the session folder. \(protectedRepo) gets a deny entry "
+                    + "first. The rest of the folder is shared in the background."
             ),
         ]
     }
 
-    /// `text` in single quotes for zsh/sh.
+    /// The shell command for the admin prompt: the bundled `script` (absolute, canonical, named `setup-agent.sh`)
+    /// with the owner's name and home as single-quoted arguments; `nil` for any other script path.
+    public func adminCommand(script: String) -> String? {
+        adminCommand(script: script, named: Self.scriptName)
+    }
+
+    /// `/bin/sh '<script>' '<owner>' '<home>'` for a bundled root script called `name`; `nil` for any other path.
+    func adminCommand(script: String, named name: String) -> String? {
+        guard SessionScope.isCanonical(script), script.hasSuffix("/" + name),
+            !script.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
+        else { return nil }
+        return ["/bin/sh", Self.quoted(script), Self.quoted(ownerUser), Self.quoted(ownerHome)].joined(separator: " ")
+    }
+
+    /// The AppleScript that asks macOS for the admin password and runs `command` as root. Only macOS's own dialog
+    /// sees the password.
+    public static func appleScript(
+        command: String,
+        prompt: String = "Dual Control needs your password once to set up the agent user."
+    ) -> String {
+        "do shell script " + appleScriptString(command)
+            + " with prompt " + appleScriptString(prompt)
+            + " with administrator privileges"
+    }
+
+    /// `text` as an AppleScript string literal. Control characters are dropped (valid commands have none).
+    static func appleScriptString(_ text: String) -> String {
+        var out = "\""
+        for scalar in text.unicodeScalars where scalar.value >= 0x20 && scalar.value != 0x7F {
+            if scalar == "\"" || scalar == "\\" { out += "\\" }
+            out.unicodeScalars.append(scalar)
+        }
+        return out + "\""
+    }
+
+    /// `text` in single quotes for sh.
     static func quoted(_ text: String) -> String {
         "'" + text.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
     }

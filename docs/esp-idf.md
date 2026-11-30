@@ -24,8 +24,8 @@ system and developer folders `run_command` may read ([security.md](security.md))
 staging folder, git is the real binary (not the xcrun stub), and pip and Python read no user configuration. The
 script:
 
-1. picks a Python 3.10 or newer from Homebrew (`/opt/homebrew/bin/python3.13` … `python3.10`), or stops and says
-   so (see below);
+1. picks your Python from **Install Python** (below) if it is installed and still matches its recorded hash, else a
+   Python 3.10 or newer from Homebrew (`/opt/homebrew/bin/python3.13` … `python3.10`), or stops and says so;
 2. empties the staging folder, except the downloaded tool archives (`tools/dist`, which `idf_tools.py` checks
    against their published hashes), so every install starts fresh;
 3. clones that tag of `https://github.com/espressif/esp-idf.git` into `<staging>/idf` (shallow, with submodules,
@@ -46,8 +46,9 @@ When the job ends well, the app copies `idf`, `tools` and `python-bin` from the 
   ran git there), Python byte code and the downloaded archives. `idf/version.txt` names the version instead of git.
 - **Then it's checked and locked.** Folders become 0755 and files 0755 or 0644. Text files and links that name the
   staging folder are rewritten to name the install (Python's scripts and `pyvenv.cfg` hold absolute paths). Links
-  that lead nowhere are removed. Every other link must resolve into the install, or into `/opt/homebrew`, `/usr`
-  (not `/usr/local`), `/bin`, `/sbin`, `/System`, `/Library/Developer` or Xcode. Any file that still names the
+  that lead nowhere are removed. Every other link must resolve into the install, into your Python
+  (`toolchains/python-<version>`), or into `/opt/homebrew`, `/usr` (not `/usr/local`), `/bin`, `/sbin`, `/System`,
+  `/Library/Developer` or Xcode. Any file that still names the
   staging folder or the agent's home or TMPDIR fails the install.
 - **Its hash is recorded** in `esp-idf-<version>.sha256` next to it, the audit log ("toolchain …: sha256 …") and the
   job's result. The hash covers every path, mode, file content and link target.
@@ -64,6 +65,18 @@ Before a flasher runs, the app checks once per app launch that its install still
 that every file is yours, writable by nobody else and without an ACL that allows anything. If not, the flasher
 doesn't start ("the flasher's toolchain cannot be trusted"); reinstall to fix it.
 
+### Python
+
+ESP-IDF needs Python 3.10 or newer. Click **Install Python** in the window (it shows once a session folder is
+chosen). The app downloads one pinned CPython build for Apple silicon from
+[python-build-standalone](https://github.com/astral-sh/python-build-standalone), as you; nothing runs while it
+does. It checks the archive against the SHA-256 pinned in the app, unpacks only its `python/` folder, and locks the
+result into `toolchains/python-<version>` like an install above: yours, 0755/0644, no set-id bits, every link
+inside it, the agent's deny entry, and a hash recorded in `python-<version>.sha256`. The audit log records it
+("python … installed in …: sha256 …"). `esp_idf_install` may read it (and nothing else in the toolchain folder),
+and uses it while it still matches its hash. A flasher doesn't start if it is installed but no longer matches.
+Click **Reinstall** to fix that. Homebrew's Python still works as a fallback.
+
 Use it instead of a wrapper script in the session folder. Such a script runs whatever it contains with
 everything the sandbox allows (threat-model gap 3); the install tool runs only the fixed script.
 
@@ -73,8 +86,9 @@ Observed with ESP-IDF v5.4:
 
 - **macOS's own Python 3.9 leaves the environment broken.** Python 3.9's `importlib.metadata` doesn't find
   packages whose installed metadata uses normalised names (`ruamel.yaml`, `ruamel.yaml.clib`), so the Python
-  environment `install.sh` builds with it doesn't work. Use Python 3.10 or newer: `brew install python@3.12` (as
-  you, the owner). `esp_idf_install` picks it up, and stops with this advice if there is none.
+  environment `install.sh` builds with it doesn't work. Use Python 3.10 or newer: click **Install Python** (or
+  `brew install python@3.12`, as you, the owner). `esp_idf_install` picks it up, and stops with this advice if
+  there is none.
 - **cmake and ninja were missing.** macOS doesn't ship them, and builds need both. The pip wheels work:
   `esp_idf_install` installs them into ESP-IDF's Python environment, whose `bin` is on the flashers' PATH.
 - **`/usr/bin/git` and `/usr/bin/python3` printed "couldn't create cache file …/T/xcrun_db-…".** These are xcrun

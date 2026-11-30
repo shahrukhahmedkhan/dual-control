@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 
 /// The wire format between `dualcontrol-shim` and the app: newline-delimited JSON, one message per line.
@@ -5,7 +6,10 @@ import Foundation
 /// JSON encoding never emits a raw newline, so a newline always ends a message. Both sides reject lines over
 /// `maxMessageBytes` and messages with a different `version`.
 public enum IPCProtocol {
-    /// Wire format version. Bump on any incompatible change.
+    /// The shim↔app protocol version (D21). Every request opens with it: that is the shim's hello, one per
+    /// connection. It covers the wire format and what the shim serves from its own copy of Core (the tool list and
+    /// the instructions, pinned by `shimSurfaceFingerprint` in a test), because a shim already running in Claude
+    /// Desktop keeps both until Claude Desktop restarts. So a change here, and only here, needs that restart.
     public static let version = 1
     /// Largest accepted message, excluding the trailing newline.
     public static let maxMessageBytes = 1 << 20
@@ -24,18 +28,55 @@ public enum IPCProtocol {
         return data
     }
 
+    /// The protocol version a message says it speaks, read before anything else, so a message in another version's
+    /// format still gives its version. `nil` if it is not a JSON object with an integer `version`.
+    public static func peerVersion(_ line: Data) -> Int? {
+        struct Hello: Decodable { var version: Int }
+        return (try? JSONDecoder().decode(Hello.self, from: line))?.version
+    }
+
+    /// What a shim of protocol `other` is told. The old shim shows it as the call's error, so it says what to do.
+    public static func otherProtocolMessage(_ other: Int) -> String {
+        "this connector speaks protocol \(other) and the Dual Control app speaks protocol \(version). Dual Control "
+            + "was updated: Restart Claude Desktop (quit it with ⌘Q and open it again) to load the new connector."
+    }
+
+    /// SHA-256 over what the shim serves: every tool (name, title, description with its safety note, schema,
+    /// read-only flag, in order) and the instructions.
+    public static func fingerprint(tools: [ToolSpec], instructions: String) -> String {
+        let surface: JSONValue = .object([
+            "instructions": .string(instructions),
+            "tools": .array(
+                tools.map {
+                    .object([
+                        "name": .string($0.name), "title": .string($0.title), "description": .string($0.description),
+                        "inputSchema": $0.inputSchema, "readOnly": .bool($0.isReadOnly),
+                    ])
+                }
+            ),
+        ])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = (try? encoder.encode(surface)) ?? Data()
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The fingerprint of this build's shim: `ToolCatalogue.all` and `ServerInstructions.text`.
+    public static var shimSurfaceFingerprint: String {
+        fingerprint(tools: ToolCatalogue.all, instructions: ServerInstructions.text)
+    }
+
     /// Decodes and checks one request line (without its newline).
     public static func decodeRequest(_ line: Data) -> Result<IPCRequest, IPCFailure> {
         guard line.count <= maxMessageBytes else {
             return .failure(IPCFailure(code: .tooLarge, message: "message is larger than \(maxMessageBytes) bytes"))
         }
+        // The version first: another protocol's request need not decode as this one's.
+        if let other = peerVersion(line), other != version {
+            return .failure(IPCFailure(code: .unsupportedVersion, message: otherProtocolMessage(other)))
+        }
         guard let request = try? JSONDecoder().decode(IPCRequest.self, from: line) else {
             return .failure(IPCFailure(code: .malformed, message: "not a valid request"))
-        }
-        guard request.version == version else {
-            return .failure(
-                IPCFailure(code: .unsupportedVersion, message: "expected version \(version), got \(request.version)")
-            )
         }
         guard !request.id.isEmpty, request.id.utf8.count <= maxIDLength else {
             return .failure(IPCFailure(code: .malformed, message: "request id must be 1–\(maxIDLength) bytes"))

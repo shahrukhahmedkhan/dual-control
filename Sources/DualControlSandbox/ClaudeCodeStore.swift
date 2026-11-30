@@ -134,8 +134,8 @@
         }
 
         /// Copies `source` from its start into a new file at `path` (0755, never through a link) and returns the
-        /// SHA-256 of what was written.
-        static func copy(_ source: Int32, to path: String) -> String? {
+        /// SHA-256 of what was written; `nil` if it is longer than `limit`.
+        static func copy(_ source: Int32, to path: String, limit: Int = ClaudeCode.maxBinaryBytes) -> String? {
             let target = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o755)
             guard target >= 0 else { return nil }
             defer { close(target) }
@@ -148,7 +148,7 @@
                 if count < 0 { return nil }
                 if count == 0 { break }
                 total += count
-                guard total <= ClaudeCode.maxBinaryBytes else { return nil }
+                guard total <= limit else { return nil }
                 let written = buffer.withUnsafeBytes { Darwin.write(target, $0.baseAddress, count) }
                 guard written == count else { return nil }
                 buffer.withUnsafeBytes { hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: $0[..<count])) }

@@ -6,20 +6,31 @@
     /// the agent inside the CHANGING sandbox, so everything typed into a pane inherits it.
     public struct TerminalSession: Sendable {
         /// Why the terminal cannot be used.
-        public enum Error: Swift.Error, Equatable {
-            /// tmux is missing or could be changed by someone other than root or the owner.
+        public enum Error: Swift.Error, Equatable, CustomStringConvertible {
+            /// The app's bundled tmux is missing, or it or the bundle could be changed by someone other than root or
+            /// the owner.
             case untrustedTmux
             /// The session is not running, or tmux failed.
             case tmux(String)
+
+            /// Why, for the owner.
+            public var description: String {
+                switch self {
+                case .untrustedTmux:
+                    "the app's own tmux is missing, or the app could be changed by others; reinstall Dual Control"
+                case .tmux(let output): "tmux failed: \(output)"
+                }
+            }
         }
 
         /// The sandbox the session runs in.
         public let sandbox: Sandbox
         let tmux: String
 
-        /// A session for `sandbox`, using Homebrew's tmux.
+        /// A session for `sandbox`, using the bundled tmux its CHANGING profile allows (`Sandbox.bundledTmux`). Without
+        /// one, `start` fails.
         public init(sandbox: Sandbox) {
-            self.init(sandbox: sandbox, tmux: SetupCheck.homebrewTmux)
+            self.init(sandbox: sandbox, tmux: sandbox.bundledTmux ?? "")
         }
 
         init(sandbox: Sandbox, tmux: String) {

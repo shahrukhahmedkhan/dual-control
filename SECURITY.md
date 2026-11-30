@@ -1,6 +1,7 @@
 # Security policy
 
-Dual Control is pre-release. There are no supported releases yet: fixes go to `main`.
+Only the latest release is supported. Fixes go to `main` and ship in the next release, which the app offers as an
+update.
 
 ## Reporting a vulnerability
 

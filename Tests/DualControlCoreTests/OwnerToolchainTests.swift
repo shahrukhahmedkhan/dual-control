@@ -62,7 +62,11 @@ private let install = "/work/.dual-control/toolchains/esp-idf-v5.4"
     #expect(profile.contains(#"(allow file-read* (subpath "/work/.dual-control/toolchain-staging"))"#))
     #expect(!profile.contains("agent-home") && !profile.contains(#"(subpath "/work/p")"#))
     #expect(profile.contains(#"(allow network-outbound (remote tcp4 "localhost:4321"))"#))
-    #expect(profile.hasSuffix("(deny file-read* file-write* (subpath \"/work/dual-control\"))\n"))
+    #expect(
+        profile.hasSuffix(
+            "(deny file-read* file-write* (subpath \"/work/dual-control\"))\n\(SandboxProfile.setugidDeny)\n"
+        )
+    )
     // Neither CHANGING nor any other profile writes the staging or toolchain folder.
     let changing = try SandboxProfile.changing(scope: scope)
     #expect(!changing.contains("toolchain"))

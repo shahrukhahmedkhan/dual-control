@@ -28,6 +28,10 @@ struct TerminalPanes: View {
                     .onChange(of: sideBySide) { unseen = [] }
                 batonButtons
             }
+            // Take over may also come from the approvals list; the owner's pane opens in the Agent tab.
+            .onChange(of: model.supervisor.engine.baton) {
+                if model.supervisor.engine.baton == .owner { selected = .agent }
+            }
             if case .takeoverRequested(let reason) = model.supervisor.engine.baton {
                 Label("Claude asks you to take over: \(reason)", systemImage: "hand.raised.fill")
                     .foregroundStyle(.orange)

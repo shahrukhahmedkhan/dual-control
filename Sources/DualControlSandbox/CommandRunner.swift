@@ -83,7 +83,11 @@
             } else if launch.toolchain != nil, !launch.readOnly {
                 // `esp_idf_install`'s fixed script, which alone may write the staging folder.
                 guard let git = Toolchain.git() else { throw SandboxError.noGit }
-                environment = ESPIDFInstall.environment(scope: scope, git: git)
+                // The owner's Python (D17), only while it matches its recorded hash; else the script looks for
+                // Homebrew's.
+                let python = PythonToolchainStore(scope: scope, denyACLUser: nil)
+                let owned = (try? python.verify().get()).map { _ in PythonToolchain.python(scope: scope) }
+                environment = ESPIDFInstall.environment(scope: scope, git: git, python: owned)
                 kind = .installing
                 // INSTALLING cannot read the session folder, so a shell started there cannot find its working
                 // directory; the script uses only absolute paths.

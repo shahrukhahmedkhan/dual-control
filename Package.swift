@@ -66,6 +66,8 @@ let package = Package(
             dependencies: [
                 "DualControlCore",
                 "DualControlIPC",
+                // Only for `dualcontrol-shim doctor`, the read-only setup checks.
+                "DualControlSandbox",
                 .product(name: "MCP", package: "swift-sdk", condition: .when(platforms: [.macOS])),
             ]
         ),
@@ -83,7 +85,7 @@ let package = Package(
         ),
         .testTarget(
             name: "DualControlSandboxTests",
-            dependencies: ["DualControlCore", "DualControlSandbox", "DualControlNetwork"]
+            dependencies: ["DualControlCore", "DualControlSandbox", "DualControlNetwork", "DualControlIPC"]
         ),
         .testTarget(
             name: "DualControlNetworkTests",

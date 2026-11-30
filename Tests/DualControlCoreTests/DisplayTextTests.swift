@@ -24,6 +24,18 @@ func argvIsShownUnambiguously(_ argv: [String], _ expected: String) {
     #expect(DisplayText.argv(argv) == expected)
 }
 
+/// What the admin prompt hands back: dscl's two lines joined by `\r` (D26) are two lines, not a literal `\r`.
+@Test func scriptOutputIsSplitAtEveryLineEnd() {
+    #expect(
+        DisplayText.lines("<main> attribute status: eDSPermissionError\r<dscl_cmd> DS Error: -14120\r")
+            == ["<main> attribute status: eDSPermissionError", "<dscl_cmd> DS Error: -14120"]
+    )
+    #expect(DisplayText.lines("a\r\nb\n\n  \rc") == ["a", "b", "c"])
+    #expect(DisplayText.lines("") == [])
+    // Anything else hard to see is still escaped.
+    #expect(DisplayText.lines("x\ty\u{202E}") == [#"x\ty\u{202E}"#])
+}
+
 @Test func distinctArgvsLookDistinct() {
     let lookalikes: [[String]] = [["a b"], ["a", "b"], ["a\u{00A0}b"], [#"a\ b"#], ["a\\", "b"], ["a\n"], [#"a\n"#]]
     let shown = lookalikes.map(DisplayText.argv)

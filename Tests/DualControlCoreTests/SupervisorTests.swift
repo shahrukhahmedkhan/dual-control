@@ -618,6 +618,145 @@ private func execution(_ submission: Submission) throws -> Execution {
     #expect(supervisor.engine.baton == .claude)
 }
 
+private let withdraw = IPCRequest(id: "w", tool: "request_takeover", arguments: ["cancel": .bool(true)])
+
+@Test func claudeCanWithdrawItsTakeoverRequest() throws {
+    var supervisor = scoped()
+    supervisor.setMode(.allowWhileOpen, now: start)
+    _ = supervisor.submit(takeover("type the password"), now: start)
+    _ = supervisor.drainAuditLines()
+    let withdrawn = try #require(finished(supervisor.submit(withdraw, now: start)))
+    #expect(!withdrawn.isError)
+    #expect(withdrawn.text.contains("Withdrew your takeover request"))
+    #expect(supervisor.engine.baton == .claude)
+    #expect(supervisor.feed.first?.tool == "request_takeover")
+    #expect(supervisor.feed.first?.ruleID == "baton.withdrawn")
+    let lines = supervisor.drainAuditLines()
+    #expect(events(lines) == ["decision", "baton"])
+    #expect(lines.last?.contains("baton: claude") == true)
+    #expect(supervisor.interventions.total == 0)
+    // Claude may act again.
+    guard case .execute = supervisor.submit(read(5), now: start) else {
+        Issue.record("expected the read to run")
+        return
+    }
+}
+
+@Test func withdrawingIsRefusedWithoutAPendingRequest() throws {
+    var noRequest = scoped()
+    let none = try #require(finished(noRequest.submit(withdraw, now: start)))
+    #expect(none.isError)
+    #expect(noRequest.feed.first?.ruleID == "baton.no-request")
+
+    var owner = scoped()
+    _ = owner.submit(takeover("x"), now: start)
+    _ = owner.apply(.ownerTakesOver, now: start)
+    let taken = try #require(finished(owner.submit(withdraw, now: start)))
+    #expect(taken.isError)
+    #expect(owner.engine.baton == .owner)
+
+    var stopped = scoped()
+    _ = stopped.submit(takeover("x"), now: start)
+    _ = stopped.stop(now: start)
+    let whileStopped = try #require(finished(stopped.submit(withdraw, now: start)))
+    #expect(whileStopped.isError)
+    #expect(stopped.engine.baton == .takeoverRequested(reason: "x"))
+}
+
+@Test func anotherSessionFolderClearsAPendingTakeoverRequest() throws {
+    var supervisor = scoped()
+    _ = supervisor.submit(takeover("type the password"), now: start)
+    _ = supervisor.drainAuditLines()
+    _ = supervisor.setScope(try SessionScope(ceiling: "/work", root: "/work/q"), now: start)
+    #expect(supervisor.engine.baton == .claude)
+    let lines = supervisor.drainAuditLines()
+    #expect(events(lines).contains("baton"))
+    #expect(lines.contains { $0.contains("takeover request cleared") })
+    #expect(supervisor.interventions.total == 0)
+}
+
+@Test func anotherSessionFolderLeavesTheOwnersBaton() throws {
+    var supervisor = scoped()
+    _ = supervisor.apply(.ownerTakesOver, now: start)
+    _ = supervisor.setScope(try SessionScope(ceiling: "/work", root: "/work/q"), now: start)
+    #expect(supervisor.engine.baton == .owner)
+}
+
+@Test func endSessionClearsAPendingTakeoverRequest() throws {
+    var supervisor = scoped()
+    _ = supervisor.submit(takeover("type the password"), now: start)
+    _ = supervisor.drainAuditLines()
+    _ = supervisor.endSession(now: start)
+    #expect(supervisor.engine.baton == .claude)
+    let lines = supervisor.drainAuditLines()
+    #expect(lines.contains { $0.contains("takeover request cleared") })
+    #expect(supervisor.interventions.total == 0)
+}
+
+@Test func endSessionLeavesTheOwnersBaton() throws {
+    var supervisor = scoped()
+    _ = supervisor.apply(.ownerTakesOver, now: start)
+    _ = supervisor.endSession(now: start)
+    #expect(supervisor.engine.baton == .owner)
+}
+
+private let activity = IPCRequest(id: "a", tool: "activity", arguments: [:])
+
+/// Leaves five feed lines (a denial, a read, an ask and its denial, an ask) and one approval waiting.
+private func busySupervisor() throws -> Supervisor {
+    var supervisor = scoped()
+    _ = supervisor.submit(command(["ls"], cwd: "/work/q"), now: start)
+    _ = supervisor.submit(read(5), now: start)
+    let id = try ask(&supervisor, command(["make"]))
+    _ = supervisor.deny(id, now: start)
+    _ = try ask(&supervisor, command(["make", "test"]))
+    return supervisor
+}
+
+private func expectFreshFeed(_ supervisor: inout Supervisor, before: InterventionCounter, lines: [String]) throws {
+    #expect(supervisor.feed.isEmpty)
+    #expect(supervisor.pending.isEmpty)
+    #expect(supervisor.interventions.asks == before.asks)
+    #expect(supervisor.interventions.takeovers == before.takeovers)
+    #expect(supervisor.interventions.timeouts == before.timeouts)
+    // The waiting approval was denied, and counted, before the feed was cleared.
+    #expect(supervisor.interventions.denials == before.denials + 1)
+    let all = lines + supervisor.drainAuditLines()
+    #expect(AuditLog.verify(all) == .valid(supervisor.auditHead))
+    #expect(events(all).filter { $0 == "decision" }.count >= 3)
+}
+
+@Test func endSessionStartsTheActivityFeedEmpty() throws {
+    var supervisor = try busySupervisor()
+    #expect(supervisor.feed.count == 5)
+    let before = supervisor.interventions
+    let lines = supervisor.drainAuditLines()
+    let denied = supervisor.endSession(now: start)
+    #expect(denied.count == 1)
+    #expect(supervisor.engine.isStopped)
+    try expectFreshFeed(&supervisor, before: before, lines: lines)
+    supervisor.resetAfterStop(now: start)
+    let shown = try #require(finished(supervisor.submit(activity, now: start)))
+    #expect(shown.text.contains("The last 0 activity entries"))
+}
+
+@Test func anotherSessionFolderStartsTheActivityFeedEmpty() throws {
+    var supervisor = try busySupervisor()
+    let before = supervisor.interventions
+    let lines = supervisor.drainAuditLines()
+    let denied = supervisor.setScope(try SessionScope(ceiling: "/work", root: "/work/q"), now: start)
+    #expect(denied.count == 1)
+    try expectFreshFeed(&supervisor, before: before, lines: lines)
+    let shown = try #require(finished(supervisor.submit(activity, now: start)))
+    #expect(shown.text.contains("The last 0 activity entries"))
+}
+
+@Test func theSameSessionFolderKeepsTheActivityFeed() throws {
+    var supervisor = try busySupervisor()
+    _ = supervisor.setScope(testScope, now: start)
+    #expect(supervisor.feed.count == 5)
+}
+
 @Test func longTakeoverReasonsAreShortened() throws {
     var supervisor = scoped()
     _ = supervisor.submit(takeover(String(repeating: "a", count: 1000)), now: start)

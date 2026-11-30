@@ -11,7 +11,8 @@
 ///   The agent's own HOME and TMPDIR are exempt, so toolchain installs can clone repositories there. So are the
 ///   agent's own Darwin temp and cache folders, if given: the /usr/bin developer stubs write xcrun's cache there.
 ///   Network: none, except TCP to the gatekeeper proxy on 127.0.0.1 (D7a), which decides by host name, and Unix
-///   sockets in the agent's own HOME and TMPDIR. No proxy, no network.
+///   sockets in the agent's own HOME and TMPDIR. No proxy, no network. The shared terminal's tmux, which sits in
+///   the app bundle (D17), may be read and run: that one file, never the rest of the bundle, and never written.
 /// - READ-ONLY (the auto-allowed tier): no writes except /dev/null and /dev/tty, no network, no serial devices
 ///   (opening a port can reset a board), and reads only in the session folder and system paths.
 /// - INSTALLING (`esp_idf_install` only): writes only the toolchain staging folder, which no other profile may
@@ -56,12 +57,18 @@ public enum SandboxProfile {
         #"/\.git/(.+/)?info/attributes$"#, #"/\.git/(.+/)?(commondir|gitdir)$"#,
     ]
 
+    /// No set-user-ID or set-group-ID bit (D29b): Uninstall's chown by root keeps them, so the agent's setuid
+    /// program would run as the owner. Seatbelt applies the mask to the mode being set, on files and folders.
+    public static let setugidDeny = "(deny file-write-mode (file-mode #o6000))"
+
     /// The profile for `changing` actions and the shared terminal; with `serialPort`, for a recognised flasher or
     /// monitor that may open only that `/dev/cu.*` port. With `proxyPort`, the only network it reaches is the
     /// gatekeeper proxy on 127.0.0.1; without one, none. `systemFolders` are the agent's own Darwin temp and cache
     /// folders (`isDarwinUserFolder`), readable and writable like its HOME. `toolchains` are extra read-only folders,
     /// such as the selected Xcode. Nothing else outside the owner's home can be read (gap 10): not `/Volumes`,
-    /// `/Users/Shared`, other users' homes, `/private/tmp` or the rest of `/Library`.
+    /// `/Users/Shared`, other users' homes, `/private/tmp` or the rest of `/Library`. `bundledTmux` is the app's own
+    /// tmux (`AppBundle.tmuxPath`, D17), outside the Developer folder: it may be read and run, and the bundle is
+    /// never written.
     public static func changing(
         scope: SessionScope,
         serialPort: String? = nil,
@@ -70,10 +77,24 @@ public enum SandboxProfile {
         toolchains: [String] = [],
         lanForwards: [LANForward] = [],
         gitTarget: String? = nil,
-        relayPort: UInt16? = nil
+        relayPort: UInt16? = nil,
+        bundledTmux: String? = nil
     ) throws(Error) -> String {
         for folder in systemFolders where !isDarwinUserFolder(folder) { throw .unquotable(folder) }
         let outsideHome = try allowlistedReads(scope: scope, systemFolders: systemFolders, toolchains: toolchains)
+        var tmux: (run: String, lookups: String, keep: String)?
+        if let bundledTmux {
+            // Only a bundle's own tmux, and never one in the Developer folder, where the agent writes.
+            guard SessionScope.isCanonical(bundledTmux), let bundle = AppBundle.bundle(ofTmux: bundledTmux),
+                !SessionScope.isSameOrInsideIgnoringCase(bundledTmux, scope.ceiling),
+                !scope.protectedPaths.contains(where: { SessionScope.isSameOrInsideIgnoringCase(bundledTmux, $0) })
+            else { throw .unquotable(bundledTmux) }
+            tmux = (
+                "(allow file-read* process-exec (literal \(try quoted(bundledTmux))))",
+                "(allow file-read-metadata \(try literals(ancestors(of: bundledTmux, below: "/"))))",
+                "(deny file-write* (subpath \(try quoted(bundle))))"
+            )
+        }
         // D7b: each approved LAN endpoint only through its forwarder's port on 127.0.0.1; Seatbelt cannot name
         // another remote address, so the device itself stays unreachable.
         let lan = lanForwards.map {
@@ -115,6 +136,8 @@ public enum SandboxProfile {
             "(deny file-read* (subpath \(home)))",
             "(allow file-read* \(subpaths([scope.root, scope.workArea])))",
             "(allow file-read-metadata \(literals(ancestors(of: scope.root, below: parent(of: scope.ceiling)))))",
+            tmux?.run,
+            tmux?.lookups,
             "(deny file-write*)",
             "(allow file-write* \(subpaths([scope.root, scope.agentHome, scope.agentTmp])))",
             #"(allow file-write-data (literal "/dev/null") (literal "/dev/tty") "#
@@ -128,8 +151,10 @@ public enum SandboxProfile {
             // Work scheduled for later runs outside the session, after Stop. Even in the agent's own home.
             #"(deny file-write* (regex #"/Library/LaunchAgents(/|$)") (regex #"/Library/LaunchDaemons(/|$)") "#
                 + #"(subpath "/Library/StartupItems") (subpath "/usr/lib/cron") (subpath "/private/var/at"))"#,
+            tmux?.keep,
             "(deny file-read* file-write* \(try subpaths(scope.protectedPaths)))",
             "(deny file-write* \(try literals(foldersAbove(scope.protectedPaths, within: scope.ceiling))))",
+            setugidDeny,
         ])
     }
 
@@ -137,8 +162,9 @@ public enum SandboxProfile {
     /// agent's Darwin folders), which every other profile denies, so nothing else the agent runs can change what the
     /// app later copies into the owner's toolchain folder. It cannot read the agent's HOME and TMPDIR or the session
     /// folder: configuration planted there (pip.conf, .gitconfig, usercustomize.py) never reaches the install.
-    /// Outside the owner's home it reads only CHANGING's allowlist (gap 10). No serial devices; network only through
-    /// the proxy.
+    /// Outside the owner's home it reads only CHANGING's allowlist (gap 10). It may read the owner's Python
+    /// (`PythonToolchain`, D17), which the app locked, and nothing else in the toolchain folder. No serial devices;
+    /// network only through the proxy.
     public static func installing(
         scope: SessionScope,
         proxyPort: UInt16? = nil,
@@ -158,12 +184,14 @@ public enum SandboxProfile {
             outsideHome,
             "(deny file-read* (subpath \(home)))",
             "(allow file-read* \(try subpaths([scope.toolchainStaging])))",
-            "(allow file-read-metadata \(try literals(metadata + [scope.root])))",
+            "(allow file-read* \(try subpaths([PythonToolchain.install(scope: scope)])))",
+            "(allow file-read-metadata \(try literals(metadata + [scope.root, scope.toolchains])))",
             "(deny file-write*)",
             "(allow file-write* \(try subpaths([scope.toolchainStaging] + systemFolders)))",
             #"(allow file-write-data (literal "/dev/null") (literal "/dev/tty"))"#,
             #"(deny file-read* file-write* (regex #"^/dev/cu\.") (regex #"^/dev/tty\."))"#,
             "(deny file-read* file-write* \(try subpaths(scope.protectedPaths)))",
+            setugidDeny,
         ])
     }
 

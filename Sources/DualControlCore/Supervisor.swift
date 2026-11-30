@@ -513,10 +513,16 @@ public struct Supervisor: Sendable {
                 }
             }
             return .finished(result(lines.joined(separator: "\n"), isError: false, now: now))
+        case .guide(let topic):
+            let decision = Decision(verdict: .allow, reason: "the guide is read-only", ruleID: "tool.guide")
+            note("guide", summary: topic.rawValue, decision: decision, request: nil, now: now)
+            return .finished(result(AgentGuide.text(topic), isError: false, now: now))
         case .action(let tool, let request):
             return submit(tool, request, now: now)
         case .takeover(let reason):
             return requestTakeover(reason, now: now)
+        case .withdrawTakeover:
+            return withdrawTakeover(now: now)
         case .job(let tool, let request):
             return submitJob(tool, request, now: now)
         case .jobStatus(let id, let lines):
@@ -1199,6 +1205,28 @@ public struct Supervisor: Sendable {
         if problem == nil { feed[0].result = .done }
     }
 
+    /// The owner installed Python in the window (D17): into `install` with this hash, or why not.
+    public mutating func recordPythonInstall(install: String, digest: String?, problem: String?, now: Date) {
+        let outcome = problem.map { "failed: " + $0 } ?? "sha256 " + (digest ?? "")
+        record(
+            .toolchain,
+            detail: "python \(PythonToolchain.version) installed in \(DisplayText.escaped(install)): "
+                + DisplayText.escaped(outcome),
+            now: now
+        )
+        addFeed(
+            "python_install",
+            DisplayText.summary(
+                "Python \(PythonToolchain.version)" + (problem.map { ": failed: " + $0 } ?? ": installed"),
+                limit: 300
+            ),
+            problem == nil ? .allowed : .failed,
+            "owner.python",
+            now: now
+        )
+        if problem == nil { feed[0].result = .done }
+    }
+
     /// The owner started Claude Code `version` in the shared terminal from the window: typed by the owner, so not
     /// decided, but recorded.
     public mutating func recordOwnerClaudeCodeStart(version: String, now: Date) {
@@ -1567,6 +1595,34 @@ public struct Supervisor: Sendable {
         )
     }
 
+    /// Claude withdraws its pending takeover request; the owner sees it disappear. Refused while stopped, like every
+    /// other call, and when nothing is pending (the owner may already have taken over).
+    private mutating func withdrawTakeover(now: Date) -> Submission {
+        let tool = ToolCatalogue.requestTakeover.name
+        guard case .takeoverRequested(let reason) = engine.baton else {
+            let decision = Decision(
+                verdict: .deny,
+                reason: "no takeover request is pending",
+                ruleID: "baton.no-request"
+            )
+            note(tool, summary: "withdraw", decision: decision, request: nil, now: now)
+            return .finished(result(Self.denial(decision), isError: true, now: now))
+        }
+        guard !engine.isStopped, engine.apply(.claudeWithdrawsTakeover) else {
+            let decision = Decision(
+                verdict: .deny,
+                reason: "a takeover request cannot be withdrawn now",
+                ruleID: "baton.unavailable"
+            )
+            note(tool, summary: "withdraw: " + reason, decision: decision, request: nil, now: now)
+            return .finished(result(Self.denial(decision), isError: true, now: now))
+        }
+        let decision = Decision(verdict: .allow, reason: "withdrew the takeover request", ruleID: "baton.withdrawn")
+        note(tool, summary: "withdraw: " + reason, decision: decision, request: nil, now: now)
+        record(.baton, detail: engine.stateHeader(now: now), now: now)
+        return .finished(result("Withdrew your takeover request. You may act again.", isError: false, now: now))
+    }
+
     // MARK: - Jobs
 
     /// The job with this id, if this session has it.
@@ -1813,6 +1869,17 @@ public struct Supervisor: Sendable {
         return denyAllPending(now: now)
     }
 
+    /// End session: Stop, a takeover request lapses, then the Activity feed starts empty. The audit log and the
+    /// intervention counts are kept, so the session report still covers everything.
+    public mutating func endSession(now: Date) -> [Resolution] {
+        let denied = stop(now: now)
+        if engine.apply(.takeoverRequestLapses) {
+            record(.baton, detail: engine.stateHeader(now: now) + " · takeover request cleared", now: now)
+        }
+        clearFeed()
+        return denied
+    }
+
     /// Ends a Stop; the mode is ask-each again.
     public mutating func resetAfterStop(now: Date) {
         guard engine.isStopped else { return }
@@ -1853,7 +1920,8 @@ public struct Supervisor: Sendable {
         return engine.baton == .claude ? [] : denyAllPending(now: now)
     }
 
-    /// Changes the session folder. Everything waiting was asked for the old one, so it is denied.
+    /// Changes the session folder. Everything waiting was asked for the old one, so it is denied, and a takeover
+    /// request lapses. The Activity feed starts empty; the audit log and the intervention counts go on.
     public mutating func setScope(_ scope: SessionScope?, now: Date) -> [Resolution] {
         guard scope != self.scope else { return [] }
         self.scope = scope
@@ -1861,10 +1929,15 @@ public struct Supervisor: Sendable {
         ownerTypingTabs = []
         branchStates = [:]
         record(.scopeChanged, detail: scope.map { DisplayText.escaped($0.root) } ?? "none", now: now)
+        if engine.apply(.takeoverRequestLapses) {
+            record(.baton, detail: engine.stateHeader(now: now) + " · takeover request cleared", now: now)
+        }
         closeAllSerial("closed: the session folder changed", now: now)
         forgetLANForwards("closed: the session folder changed", now: now)
         let decision = Decision(verdict: .deny, reason: "the session folder changed", ruleID: "scope.changed")
-        return denyAllPending(now: now, because: decision)
+        let denied = denyAllPending(now: now, because: decision)
+        clearFeed()
+        return denied
     }
 
     /// Records the sandbox self-test for the current session folder: `nil` if it passed. A failure denies everything
@@ -1947,6 +2020,14 @@ public struct Supervisor: Sendable {
         guard !engine.deviceRules.contains(where: { $0.id == rule.id }) else { return }
         engine.deviceRules.append(rule)
         record(.ruleAdded, detail: Self.describe(rule), now: now)
+    }
+
+    /// Empties the Activity feed (window and `activity` tool). Results that arrive later for cleared lines are only
+    /// audited.
+    private mutating func clearFeed() {
+        feed = []
+        executionEntries = [:]
+        networkEntries = [:]
     }
 
     /// Shows how `execution` ended on the feed line that allowed or approved it.

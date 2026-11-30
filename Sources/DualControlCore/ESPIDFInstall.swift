@@ -7,7 +7,8 @@
 /// session folder, where configuration for pip, git or Python could be planted. Its environment (`environment`)
 /// gives it a HOME inside the staging folder, the real git, and no user site or pip configuration. What it does:
 ///
-/// 1. Picks a Python 3.10 or newer from Homebrew (macOS's 3.9 leaves ESP-IDF v5.4's environment broken), else stops.
+/// 1. Picks the owner's Python (`PythonToolchain`, D17) if the app passed it, else a Python 3.10 or newer from
+///    Homebrew (macOS's 3.9 leaves ESP-IDF v5.4's environment broken), else stops.
 /// 2. Empties the staging folder, except the downloaded tool archives (`tools/dist`, checked against their hashes
 ///    by `idf_tools.py`), so every install starts fresh: there is nothing to refuse or replace in place.
 /// 3. Clones the version's tag from Espressif's GitHub into `<staging>/idf` (shallow, with submodules, hooks off).
@@ -60,8 +61,9 @@ public enum ESPIDFInstall {
 
     /// The whole environment the script runs with: the `run_command` allowlist with HOME and TMPDIR inside the
     /// staging folder, `git` the real git binary (not the xcrun stub, whose cache the agent can write), and pip, git
-    /// and Python kept from reading any configuration of the agent's.
-    public static func environment(scope: SessionScope, git: String) -> [String: String] {
+    /// and Python kept from reading any configuration of the agent's. `python` is the owner's Python, which the app
+    /// checked against its recorded hash just before; `nil`: the script looks for Homebrew's.
+    public static func environment(scope: SessionScope, git: String, python: String? = nil) -> [String: String] {
         let staging = scope.toolchainStaging
         var variables = AgentEnvironment.commandVariables(scope: scope)
         variables["HOME"] = staging + "/home"
@@ -76,6 +78,7 @@ public enum ESPIDFInstall {
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",
         ]) { $1 }
+        if let python { variables["DC_PYTHON"] = python }
         return variables
     }
 
@@ -89,13 +92,13 @@ public enum ESPIDFInstall {
         git="$DC_GIT"
         idf="$staging/idf"
         python=""
-        for candidate in /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 \
-        /opt/homebrew/bin/python3.10; do
+        for candidate in ${DC_PYTHON:-} /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3.12 \
+        /opt/homebrew/bin/python3.11 /opt/homebrew/bin/python3.10; do
           if [ -x "$candidate" ]; then python="$candidate"; break; fi
         done
         if [ -z "$python" ]; then
-          echo "esp_idf_install: no Python 3.10 or newer in /opt/homebrew/bin. macOS's Python 3.9 leaves the ESP-IDF \
-        environment broken. Ask the owner to install one (brew install python@3.12), then try again." >&2
+          echo "esp_idf_install: no Python 3.10 or newer. macOS's Python 3.9 leaves the ESP-IDF environment broken. \
+        Ask the owner to click Install Python in Dual Control's window, then try again." >&2
           exit 2
         fi
         mkdir -p "$staging/tools"

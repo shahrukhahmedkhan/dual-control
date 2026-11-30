@@ -4,10 +4,14 @@ import Foundation
 public enum ToolRoute: Sendable, Equatable {
     /// `status`: answered from the engine's state.
     case status
+    /// `guide`: a recipe, answered from Core.
+    case guide(topic: AgentGuide.Topic)
     /// A call the policy engine decides.
     case action(tool: String, ActionRequest)
     /// `request_takeover`: moves the baton; the reason is shown to the owner.
     case takeover(reason: String)
+    /// `request_takeover` with `cancel: true`: Claude withdraws its pending request.
+    case withdrawTakeover
     /// `run_command` (or `git_clone`) with `background: true`: decided like a command, but answered at once with a
     /// job id.
     case job(tool: String, ActionRequest)
@@ -37,6 +41,16 @@ public enum ToolRouter {
         case ToolCatalogue.status.name:
             guard arguments.isEmpty else { return .invalid(tool: tool.name, message: "status takes no arguments") }
             return .status
+        case ToolCatalogue.guide.name:
+            guard Set(arguments.keys).isSubset(of: ["topic"]) else {
+                return .invalid(tool: tool.name, message: "guide takes only `topic`")
+            }
+            guard let value = arguments["topic"] else { return .guide(topic: .overview) }
+            guard case .string(let name) = value, let topic = AgentGuide.Topic(rawValue: name) else {
+                let names = AgentGuide.Topic.allCases.map(\.rawValue).joined(separator: ", ")
+                return .invalid(tool: tool.name, message: "`topic` must be one of \(names)")
+            }
+            return .guide(topic: topic)
         case ToolCatalogue.runCommand.name:
             return runCommand(arguments)
         case ToolCatalogue.gitClone.name, ToolCatalogue.gitInit.name:
@@ -157,9 +171,13 @@ public enum ToolRouter {
             }
             return .activity(limit: limit)
         case ToolCatalogue.requestTakeover.name:
+            if Set(arguments.keys) == ["cancel"], arguments["cancel"] == .bool(true) { return .withdrawTakeover }
             guard Set(arguments.keys) == ["reason"], case .string(let reason)? = arguments["reason"], !reason.isEmpty
             else {
-                return .invalid(tool: tool.name, message: "expected only a non-empty string `reason`")
+                return .invalid(
+                    tool: tool.name,
+                    message: "expected only a non-empty string `reason`, or only `cancel: true`"
+                )
             }
             return .takeover(reason: reason)
         case ToolCatalogue.serialList.name:

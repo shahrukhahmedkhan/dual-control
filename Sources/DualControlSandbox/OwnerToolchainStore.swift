@@ -44,13 +44,16 @@
         }
 
         /// Why the install a flasher runs from cannot be trusted, or `nil`: it must be an install in the owner's
-        /// toolchain folder that still matches its recorded hash (`OwnerToolchainStore.verify`).
+        /// toolchain folder that still matches its recorded hash (`OwnerToolchainStore.verify`). So must the owner's
+        /// Python, if there is one: an install's Python environment may run from it (D17).
         func toolchainProblem(for argv: [String]) -> String? {
             guard let install = FlasherCommand.install(of: argv, scope: scope, resolve: RealPath.resolve) else {
                 return "it does not run from an install in the toolchain folder"
             }
             let store = OwnerToolchainStore(scope: scope, denyACLUser: nil)
             if case .failure(let problem) = store.verify(install) { return problem.description }
+            let python = PythonToolchainStore(scope: scope, denyACLUser: nil)
+            if python.isInstalled, case .failure(let problem) = python.verify() { return problem.description }
             return nil
         }
     }
@@ -125,6 +128,7 @@
         /// `root` (called `name` in problems): made if missing, a real folder of the owner's that only the owner may
         /// write, with no ACL but `denyACLUser`'s deny entry. Also the `git_sync` folder (D13a).
         static func prepareOwnerFolder(_ root: String, name: String, denyACLUser: String?) -> Problem? {
+            guard !UninstallGate.isClosed(root) else { return Problem(description: UninstallGate.refusal) }
             var info = stat()
             if lstat(root, &info) != 0, mkdir(root, 0o755) != 0 {
                 return Problem(description: "\(name) cannot be made")

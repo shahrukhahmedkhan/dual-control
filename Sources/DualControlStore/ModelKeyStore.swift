@@ -7,8 +7,8 @@
     /// readable while the Mac is unlocked. The owner enters it in the window; it never passes through the agent, the
     /// shim or a chat. `claude-agent` is another user and has no access to the owner's keychain.
     public enum ModelKeyStore {
-        static let service = "Dual Control model relay"
-        static let account = "anthropic-api-key"
+        static let service = UninstallGuide.keychainService
+        static let account = UninstallGuide.keychainAccount
 
         /// The saved key, if any.
         public static func load() -> String? {

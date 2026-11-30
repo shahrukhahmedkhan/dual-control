@@ -15,6 +15,7 @@
 		DC00000000000000000000A1 /* DualControlNetwork in Frameworks */ = {isa = PBXBuildFile; productRef = DC00000000000000000000A2 /* DualControlNetwork */; };
 		DC00000000000000000000A3 /* DualControlTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = DC00000000000000000000A4 /* DualControlTerminal */; };
 		DC0000000000000000000019 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = DC000000000000000000001A /* SwiftTerm */; };
+		DC00000000000000000000B1 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = DC00000000000000000000B2 /* Sparkle */; settings = {ATTRIBUTES = (Weak, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -42,6 +43,7 @@
 				DC00000000000000000000A1 /* DualControlNetwork in Frameworks */,
 				DC00000000000000000000A3 /* DualControlTerminal in Frameworks */,
 				DC0000000000000000000019 /* SwiftTerm in Frameworks */,
+				DC00000000000000000000B1 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -74,6 +76,8 @@
 				DC0000000000000000000061 /* Sources */,
 				DC0000000000000000000040 /* Frameworks */,
 				DC0000000000000000000062 /* Resources */,
+				DC00000000000000000000A5 /* Embed shim */,
+				DC00000000000000000000A6 /* Embed tmux */,
 			);
 			buildRules = (
 			);
@@ -92,6 +96,7 @@
 				DC00000000000000000000A2 /* DualControlNetwork */,
 				DC00000000000000000000A4 /* DualControlTerminal */,
 				DC000000000000000000001A /* SwiftTerm */,
+				DC00000000000000000000B2 /* Sparkle */,
 			);
 			productName = DualControlApp;
 			productReference = DC0000000000000000000020 /* DualControl.app */;
@@ -119,6 +124,7 @@
 			packageReferences = (
 				DC0000000000000000000012 /* XCLocalSwiftPackageReference ".." */,
 				DC000000000000000000001B /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+				DC00000000000000000000B5 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = DC0000000000000000000051 /* Products */;
@@ -139,6 +145,51 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		DC00000000000000000000A5 /* Embed shim */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Embed shim";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/dualcontrol-shim",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "exec \"$SRCROOT/embed-shim.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		DC00000000000000000000A6 /* Embed tmux */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Embed tmux";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/tmux",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "exec \"$SRCROOT/embed-tmux.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		DC0000000000000000000061 /* Sources */ = {
@@ -192,17 +243,22 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
 				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Dual Control connects to a device on your local network, such as a board, printer or Raspberry Pi, only after you approve that device for your agent.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.dualcontrol.app;
-				PRODUCT_NAME = DualControl;
+				MARKETING_VERSION = 1.1.6;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.dualcontrol.app.debug;
+				PRODUCT_MODULE_NAME = DualControl;
+				SPARKLE_PUBLIC_KEY = "";
+				PRODUCT_NAME = "Dual Control (Debug)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
 			};
@@ -214,16 +270,21 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
 				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Dual Control connects to a device on your local network, such as a board, printer or Raspberry Pi, only after you approve that device for your agent.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
+				MARKETING_VERSION = 1.1.6;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.dualcontrol.app;
+				PRODUCT_MODULE_NAME = DualControl;
+				SPARKLE_PUBLIC_KEY = "";
 				PRODUCT_NAME = DualControl;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
@@ -269,6 +330,14 @@
 				version = 1.10.1;
 			};
 		};
+		DC00000000000000000000B5 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.10.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -304,6 +373,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = DC000000000000000000001B /* XCRemoteSwiftPackageReference "SwiftTerm" */;
 			productName = SwiftTerm;
+		};
+		DC00000000000000000000B2 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DC00000000000000000000B5 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

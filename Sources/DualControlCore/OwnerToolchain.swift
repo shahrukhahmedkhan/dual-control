@@ -49,11 +49,13 @@ public enum OwnerToolchain {
         install + ".sha256"
     }
 
-    /// True if a link in `install` may resolve to `real`: into the install, or into `linkRoots`.
+    /// True if a link in `install` may resolve to `real`: into the install, into the owner's Python next to it
+    /// (`PythonToolchain`, D17), or into `linkRoots`.
     public static func mayLink(to real: String, install: String) -> Bool {
         func within(_ folder: String) -> Bool { real == folder || SessionScope.isStrictlyInside(real, folder) }
         guard SessionScope.isCanonical(real) else { return false }
         if within(install) { return true }
+        if within(SandboxProfile.parent(of: install) + "/" + PythonToolchain.installName) { return true }
         return !excludedLinkRoots.contains(where: within) && linkRoots.contains(where: within)
     }
 

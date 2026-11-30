@@ -150,6 +150,12 @@ func allowRules(_ argv: [String], _ cwd: String, _ project: String, _ verdict: V
         (.takeoverRequested(reason: "r"), .ownerDeclinesTakeover, .claude),
         (.takeoverRequested(reason: "r"), .claudeRequestsTakeover(reason: "s"), nil),
         (.takeoverRequested(reason: "r"), .ownerHandsBack, nil),
+        (.takeoverRequested(reason: "r"), .claudeWithdrawsTakeover, .claude),
+        (.claude, .claudeWithdrawsTakeover, nil),
+        (.owner, .claudeWithdrawsTakeover, nil),
+        (.takeoverRequested(reason: "r"), .takeoverRequestLapses, .claude),
+        (.claude, .takeoverRequestLapses, nil),
+        (.owner, .takeoverRequestLapses, nil),
     ]
 )
 func batonTransitions(_ from: Baton, _ event: BatonEvent, _ to: Baton?) {

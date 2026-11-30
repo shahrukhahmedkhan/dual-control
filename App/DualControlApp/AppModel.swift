@@ -37,11 +37,8 @@ final class AppModel {
     let ceiling = DeveloperCeiling.resolve()
     /// Why the last chosen session folder was refused.
     private(set) var scopeError: String?
-    /// The admin steps, or `nil` if the owner's account cannot be put into commands safely.
-    let setupGuide = DeveloperCeiling.setupGuide()
-    /// The last "Check setup" results.
-    private(set) var setupItems: [SetupCheck.Item] = []
-    private(set) var isCheckingSetup = false
+    /// The setup screen (D16): Set up, Connect Claude Desktop, Choose folder, and the checks behind them.
+    let setup = SetupModel()
     /// The shared terminal, once the sandbox self-test passed for the session folder.
     private(set) var terminal: TerminalSession?
     /// Why the shared terminal could not start.
@@ -62,10 +59,20 @@ final class AppModel {
     /// Agent processes still alive after the last Stop, quit sweep or launch sweep; `nil` when none survived.
     private(set) var agentSurvivors: String?
 
+    /// This build (D15a): Debug keeps its own socket and audit log, so it can never answer the released app's shim.
+    nonisolated static let flavor = AppFlavor(bundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+    /// This build's folder in Application Support.
+    nonisolated static let supportFolder = RunDirectory.supportFolder(flavor)
+
     @ObservationIgnored private var settings = SettingsStore()
+    /// Held while the app runs: one Dual Control at a time, whichever build.
+    @ObservationIgnored private var instanceLock: InstanceLock?
     @ObservationIgnored private var store: AuditStore?
     @ObservationIgnored private var server: IPCServer?
     @ObservationIgnored private var timer: Timer?
+    /// True once `shutdown` ran: quitting after Uninstall must not write the audit log or a report again into the
+    /// folders Uninstall just removed.
+    @ObservationIgnored private var isShutDown = false
     @ObservationIgnored private var waiters: [String: CheckedContinuation<ToolResult, Never>] = [:]
     /// The callers of waiting requests, to notice when one leaves.
     @ObservationIgnored private var callers: [String: IPCCaller] = [:]
@@ -88,6 +95,12 @@ final class AppModel {
     private(set) var isInstallingClaudeCode = false
     /// How the last Claude Code install or owner start went.
     private(set) var claudeCodeMessage: String?
+    /// True while the owner's Python install (D17) downloads and is checked.
+    private(set) var isInstallingPython = false
+    /// Whether the owner's Python is installed in the session's toolchain folder (not verified).
+    private(set) var pythonInstalled = false
+    /// How the last Python install went.
+    private(set) var pythonMessage: String?
     /// The model relay (D11): Claude Code inside reaches Anthropic's API only through it; runs with the proxy.
     @ObservationIgnored private var relay: ModelRelayServer?
     /// Where the relay listens; `nil` when there is none.
@@ -115,6 +128,9 @@ final class AppModel {
     /// The session folder restored at launch (D13b) while the owner has not chosen a mode or folder since: the window
     /// offers "Resume: <folder>, Allow while open".
     private(set) var resumeOffer: String?
+    /// The protocol version of a shim that called in speaking another one (D21): Claude Desktop still runs the
+    /// connector from before an update and needs a restart. `nil` while every shim matches, so nothing is shown.
+    private(set) var otherShimProtocol: Int?
     /// When the open agent branches of auto-pushed repositories were last counted.
     @ObservationIgnored private var lastBranchRefresh = Date.distantPast
 
@@ -132,11 +148,29 @@ final class AppModel {
             lookUpPort: SerialPortList.lookUp
         )
         supervisor.restoreRepositoryPolicies(settings.repositoryPolicies)
-        // Claim the socket first: it is the single-instance lock. Calls cannot be handled before init returns
-        // (they run on the main actor), so none is answered before the audit log is open.
+        // Take the instance lock first: a Release and a Debug build share the agent, and each ends its leftover
+        // processes below.
         do {
-            let server = IPCServer(directory: try RunDirectory.prepare(RunDirectory.defaultPath)) {
-                [weak self] request, caller in
+            guard let lock = try InstanceLock.acquire() else {
+                DispatchQueue.main.async { Self.handOverToRunningInstance() }
+                return
+            }
+            instanceLock = lock
+        } catch {
+            serverError = "Could not check for another running Dual Control: \(error)"
+            return
+        }
+        // Then claim this build's socket. Calls cannot be handled before init returns (they run on the main actor),
+        // so none is answered before the audit log is open.
+        do {
+            var configuration = IPCServer.Configuration()
+            configuration.onOtherProtocol = { [weak self] other in
+                DispatchQueue.main.async { self?.otherShimProtocol = other }
+            }
+            let server = IPCServer(
+                directory: try RunDirectory.prepare(RunDirectory.path(for: Self.flavor)),
+                configuration: configuration
+            ) { [weak self] request, caller in
                 await self?.handle(request, caller: caller) ?? ToolResult.appNotRunning
             }
             try server.start()
@@ -152,7 +186,7 @@ final class AppModel {
         // end them before anything else.
         let leftovers = Self.endAgentProcessesNow()
         do {
-            let store = try AuditStore(base: AuditStore.defaultBase, sessionStart: start)
+            let store = try AuditStore(base: Self.supportFolder, sessionStart: start)
             self.store = store
             switch store.previous {
             case .none:
@@ -180,10 +214,18 @@ final class AppModel {
             budgetBox.value = saved
             relayBudget = saved
         }
+        setup.currentScope = { [weak self] in self?.supervisor.scope }
+        setup.setUpChanged = { [weak self] in
+            guard let self, let scope = supervisor.scope else { return }
+            runSelfTest(for: scope)
+        }
+        setup.prepareUninstall = { [weak self] in self?.prepareForUninstall() }
         if store != nil {
             startProxy()
             restoreSession()
         }
+        // Also resumes sharing the Developer folder where the last run stopped.
+        setup.check()
 
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -195,6 +237,8 @@ final class AppModel {
     // MARK: - Tool calls
 
     func handle(_ request: IPCRequest, caller: IPCCaller) async -> ToolResult {
+        // A call in this protocol: Claude Desktop was restarted (an older connector that calls again sets it again).
+        otherShimProtocol = nil
         // Count the open agent branches first, so the cap and the result's note are current.
         if ["git_commit", "git_sync"].contains(request.tool),
             case .string(let folder)? = request.arguments["repository"],
@@ -577,16 +621,21 @@ final class AppModel {
     /// Stop: denies everything waiting, kills every running command and closes the network at once, then shows the
     /// session report.
     func stop() {
-        deliver(supervisor.stop(now: Date()))
+        halt(deliver: supervisor.stop(now: Date()))
+    }
+
+    /// End session: the same as Stop (everything ends, the report is written and shown), and the Activity feed
+    /// starts empty; Reset starts the next one.
+    func endSession() {
+        halt(deliver: supervisor.endSession(now: Date()))
+    }
+
+    private func halt(deliver resolutions: [Resolution]) {
+        deliver(resolutions)
         stopProxy()
         stopLANForwarders()
         endAgentProcesses()
         writeReport(show: true)
-    }
-
-    /// End session: the same as Stop (everything ends, the report is written and shown); Reset starts the next one.
-    func endSession() {
-        stop()
     }
 
     // MARK: - Session report
@@ -702,7 +751,6 @@ final class AppModel {
             return
         }
         resumeOffer = root
-        checkSetup()
     }
 
     /// The owner accepted the resume banner: allow while open, in the restored folder.
@@ -716,22 +764,26 @@ final class AppModel {
         resumeOffer = nil
     }
 
-    /// Runs the sandbox self-test as the agent, off the main thread. Until it passes, nothing runs as the agent.
+    /// Runs the sandbox self-test as the agent, off the main thread. Until it passes, nothing runs as the agent. The
+    /// session folder is shared with the agent first, unless the background pass already did (D16).
     func runSelfTest(for scope: SessionScope) {
         let endpoint = proxyEndpoint
+        guard !isShutDown else { return }
         Task {
             let (result, folders) = await Task.detached {
+                _ = SetupModel.shareSession(scope.root)
                 let sandbox = Sandbox(scope: scope, runAs: SetupGuide.runAsAgent, proxy: endpoint)
                 let result = sandbox.selfTest()
                 return (result, result == .passed ? sandbox.agentSystemFolders() : [])
             }.value
-            guard supervisor.scope == scope else { return }
+            guard supervisor.scope == scope, !isShutDown else { return }
             switch result {
             case .passed:
                 agentSystemFolders = folders
                 deliver(supervisor.setSandboxProblem(nil, now: Date()))
                 startTerminal(for: scope)
                 refreshClaudeCodeVersions()
+                refreshPython()
                 refreshCommitIdentity()
                 let found = repositories
                 Task { await refreshBranchStates(found) }
@@ -743,24 +795,30 @@ final class AppModel {
     }
 
     /// The sandbox agent processes run in for `scope`: as the agent, through the proxy, with its own Darwin folders.
-    private func agentSandbox(_ scope: SessionScope) -> Sandbox {
+    /// Only the shared terminal's gets the bundled tmux (D17).
+    private func agentSandbox(_ scope: SessionScope, bundledTmux: String? = nil) -> Sandbox {
         Sandbox(
             scope: scope,
             runAs: SetupGuide.runAsAgent,
             proxy: proxyEndpoint,
             systemFolders: agentSystemFolders,
             lanForwards: supervisor.lanForwards,
-            relay: relayEndpoint
+            relay: relayEndpoint,
+            bundledTmux: bundledTmux
         )
     }
 
-    /// Starts the shared terminal as the agent, sandboxed, in the session folder.
+    /// Starts the shared terminal as the agent, sandboxed, in the session folder, with the app's own tmux. The bundle
+    /// is checked again first (`BundledTools`); if it fails, the terminal does not start.
     private func startTerminal(for scope: SessionScope) {
         stopTerminal()
-        let session = TerminalSession(sandbox: agentSandbox(scope))
+        guard !isShutDown else { return }
         Task {
+            let tmux = await Task.detached { BundledTools.runningAppTmux() }.value
+            guard supervisor.scope == scope, !isShutDown else { return }
+            let session = TerminalSession(sandbox: agentSandbox(scope, bundledTmux: tmux))
             let started = await Task.detached { Result { try session.start() } }.value
-            guard supervisor.scope == scope, supervisor.sandboxProblem == nil else {
+            guard supervisor.scope == scope, supervisor.sandboxProblem == nil, !isShutDown else {
                 session.stop()
                 return
             }
@@ -785,7 +843,7 @@ final class AppModel {
 
     /// The owner's push, with the real git and scratch space in the app's own folder.
     private func ownerPush() -> OwnerPush? {
-        let folder = AuditStore.defaultBase + "/review"
+        let folder = Self.supportFolder + "/review"
         try? FileManager.default.createDirectory(
             atPath: folder,
             withIntermediateDirectories: true,
@@ -947,7 +1005,7 @@ final class AppModel {
     /// that cannot be reached leaves the last count.
     private func refreshAgentBranches(_ repository: String) async {
         guard let push = ownerPush() else { return }
-        let gh = GitHubCLI.find().map { GitHubCLI(gh: $0, folder: AuditStore.defaultBase + "/review") }
+        let gh = GitHubCLI.find().map { GitHubCLI(gh: $0, folder: Self.supportFolder + "/review") }
         let found: (remote: String, open: [String], merged: [String])? = await Task.detached {
             guard case .success(let remote) = push.origin(of: repository),
                 case .success(let branches) = push.agentBranches(on: remote)
@@ -988,7 +1046,7 @@ final class AppModel {
         else { return }
         isReviewBusy = true
         reviewMessage = "Pushing \(branch) automatically…"
-        let gh = GitHubCLI.find().map { GitHubCLI(gh: $0, folder: AuditStore.defaultBase + "/review") }
+        let gh = GitHubCLI.find().map { GitHubCLI(gh: $0, folder: Self.supportFolder + "/review") }
         Task {
             defer { isReviewBusy = false }
             let review: OwnerPush.Review
@@ -1137,6 +1195,44 @@ final class AppModel {
         }
     }
 
+    // MARK: - Python for ESP-IDF (D17)
+
+    /// Whether the owner's Python is in the toolchain folder.
+    func refreshPython() {
+        guard let scope = supervisor.scope else { return }
+        pythonInstalled = PythonToolchainStore(scope: scope, denyACLUser: nil).isInstalled
+    }
+
+    /// The owner installs the pinned Python: downloaded as the owner, checked against the pinned SHA-256, unpacked
+    /// and locked into the toolchain folder. Recorded either way.
+    func installPython() {
+        guard let scope = supervisor.scope, !isInstallingPython else { return }
+        isInstallingPython = true
+        pythonMessage = "Downloading Python \(PythonToolchain.version)…"
+        Task {
+            let result: Result<String, PythonToolchainStore.Problem> = await Task.detached {
+                switch await PythonDownload.fetch(into: NSTemporaryDirectory()) {
+                case .failure(let problem):
+                    return .failure(PythonToolchainStore.Problem(description: problem.description))
+                case .success(let file):
+                    return PythonToolchainStore(scope: scope, denyACLUser: AgentEnvironment.user).install(from: file)
+                }
+            }.value
+            isInstallingPython = false
+            let install = PythonToolchain.install(scope: scope)
+            switch result {
+            case .success(let digest):
+                supervisor.recordPythonInstall(install: install, digest: digest, problem: nil, now: Date())
+                pythonMessage = "Python \(PythonToolchain.version) installed, checked and locked."
+            case .failure(let problem):
+                supervisor.recordPythonInstall(install: install, digest: nil, problem: problem.description, now: Date())
+                pythonMessage = "Python \(PythonToolchain.version) was not installed: \(problem.description)"
+            }
+            flushAudit()
+            refreshPython()
+        }
+    }
+
     /// The owner starts the newest Claude Code in the shared terminal: the same fixed line `claude_code_start`
     /// types, after the same checks.
     func startClaudeCode() {
@@ -1175,7 +1271,7 @@ final class AppModel {
     /// Asks tmux what runs in the second tab, so its name says "Claude Code" while it runs. Only now and then: each
     /// question is a sudo call as the agent.
     func refreshSecondTab(after seconds: Double = 0) {
-        guard let terminal else {
+        guard let terminal, !isShutDown else {
             secondTabCommand = nil
             return
         }
@@ -1237,16 +1333,10 @@ final class AppModel {
         deliver(supervisor.apply(.ownerDeclinesTakeover, now: Date()))
     }
 
-    /// Checks every setup item, then refreshes the self-test for the current session folder.
+    /// "Check setup": the doctor checks, then the self-test for the current session folder again.
     func checkSetup() {
-        guard !isCheckingSetup else { return }
-        isCheckingSetup = true
-        let scope = supervisor.scope
-        Task {
-            setupItems = await Task.detached { SetupCheck().run(scope: scope) }.value
-            isCheckingSetup = false
-            if let scope { runSelfTest(for: scope) }
-        }
+        setup.check()
+        if let scope = supervisor.scope { runSelfTest(for: scope) }
     }
 
     private static func describe(_ error: ResolvedScope.Error) -> String {
@@ -1455,7 +1545,11 @@ final class AppModel {
 
     /// Called when the app quits: everything still waiting is denied and audited.
     func shutdown() {
+        guard !isShutDown else { return }
+        isShutDown = true
         deliver(supervisor.stop(now: Date()))
+        // Sharing the Developer folder goes on at the next launch, from the folder in progress.
+        setup.stopSharing()
         // Synchronous: the app is about to exit. Every agent process ends with it, and every port closes.
         running.values.forEach { $0.command.kill() }
         serialPorts.values.forEach { $0.close() }
@@ -1468,6 +1562,20 @@ final class AppModel {
         server?.stop()
         terminal?.stop()
         terminal = nil
+        // Nothing of the app's own may write into the work area or the settings after this (D29): no more ticks,
+        // and the owner's pane closes. Tasks still in flight check `isShutDown` before they act.
+        timer?.invalidate()
+        timer = nil
+        ownerPaneOpen = false
+        handingBack = false
+        secondTabCommand = nil
+    }
+
+    /// D19, before Uninstall: everything ends as at quit (the session report is saved first, so it is kept with
+    /// the logs), and the shim gets no more answers.
+    func prepareForUninstall() {
+        shutdown()
+        server = nil
     }
 
     // MARK: - Plumbing
@@ -1592,13 +1700,16 @@ final class AppModel {
     }
 
     /// Another instance owns the socket: bring it forward and quit this one.
+    /// It may be the other build (Release or Debug).
     private static func handOverToRunningInstance() {
         let current = NSRunningApplication.current
-        if let identifier = Bundle.main.bundleIdentifier {
-            NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
-                .first { $0.processIdentifier != current.processIdentifier }?
-                .activate()
-        }
+        let identifiers = [
+            Bundle.main.bundleIdentifier, AppFlavor.releaseBundleIdentifier, AppFlavor.debugBundleIdentifier,
+        ]
+        identifiers.compactMap { $0 }
+            .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+            .first { $0.processIdentifier != current.processIdentifier }?
+            .activate()
         NSApp.terminate(nil)
     }
 }

@@ -19,28 +19,33 @@
             public let detail: String
         }
 
-        /// The Homebrew tmux the shared terminal uses.
-        public static let homebrewTmux = "/opt/homebrew/bin/tmux"
-
         let agent: String
-        let tmux: String
+        /// The tmux the shared terminal uses: the app's own (D17); `nil` if there is no app around.
+        let tmux: String?
         var runAs: [String] { ["/usr/bin/sudo", "-n", "-u", agent, "--"] }
 
-        /// A check for the production agent user.
-        public init() {
-            self.init(agent: AgentEnvironment.user)
+        /// A check for the production agent user and the app at `bundle` (resolved; `nil`: not inside an app).
+        public init(bundle: String?) {
+            self.init(agent: AgentEnvironment.user, tmux: bundle.map { $0 + "/" + AppBundle.tmuxPath })
         }
 
-        init(agent: String, tmux: String = homebrewTmux) {
+        init(agent: String, tmux: String? = nil) {
             self.agent = agent
             self.tmux = tmux
         }
 
-        /// Runs every check. The sandbox self-test needs a session folder.
+        /// Runs every check. The sandbox self-test needs a session folder; the rest needs only the Developer folder,
+        /// taken from `scope` if there is one.
         public func run(scope: SessionScope?) -> [Item] {
+            run(ceiling: scope?.ceiling ?? DeveloperCeiling.resolve(), scope: scope)
+        }
+
+        /// Runs every check against the resolved Developer folder `ceiling` (`nil`: it does not exist).
+        func run(ceiling: String?, scope: SessionScope?) -> [Item] {
             let entry = getpwnam(agent)
             let exists = entry != nil
             let missing = "the user \(agent) does not exist"
+            let noCeiling = "there is no Developer folder in your home"
             var items: [Item] = []
             func add(_ id: String, _ title: String, _ passed: Bool, _ detail: String) {
                 items.append(Item(id: id, title: title, passed: passed, detail: detail))
@@ -48,12 +53,13 @@
 
             add("user", "Agent user exists", exists, exists ? "\(agent) exists" : missing)
 
+            let workArea = ceiling.map { $0 + "/" + SessionScope.workAreaFolderName }
             let home = entry.map { String(cString: $0.pointee.pw_dir) }
-            if let home, let scope {
-                let matches = RealPath.resolve(home) == scope.agentHome
+            if let home, let workArea {
+                let matches = RealPath.resolve(home) == workArea + "/agent-home"
                 add("home", "Agent home is in the work area", matches, matches ? home : "home is \(home)")
             } else {
-                add("home", "Agent home is in the work area", false, exists ? "choose a session folder first" : missing)
+                add("home", "Agent home is in the work area", false, exists ? noCeiling : missing)
             }
 
             let groupsTitle = "Agent is in no privileged group"
@@ -66,8 +72,8 @@
             let sudo = exists ? sudoRights() : (false, missing)
             add("sudo", "Agent has no sudo rights", sudo.0, sudo.1)
 
-            if let scope {
-                let shared = Self.aclGrants(user: agent, on: scope.ceiling)
+            if let ceiling, let workArea {
+                let shared = Self.aclGrants(user: agent, on: ceiling)
                 add(
                     "acl",
                     "Developer folder is shared with the agent",
@@ -77,7 +83,7 @@
                 let denyTitle = "Dual Control folder is denied to the agent"
                 if !exists {
                     add("acl-deny", denyTitle, false, missing)
-                } else if let repo = RealPath.resolve(scope.ceiling + "/" + SessionScope.protectedFolderName) {
+                } else if let repo = RealPath.resolve(ceiling + "/" + SessionScope.protectedFolderName) {
                     let denied = Self.aclDenies(user: agent, on: repo)
                     add(
                         "acl-deny",
@@ -88,7 +94,7 @@
                 } else {
                     add("acl-deny", denyTitle, true, "there is no Dual Control folder in the Developer folder")
                 }
-                let folders = [scope.agentHome, scope.agentTmp].allSatisfy(Self.isOwnedDirectory)
+                let folders = [workArea + "/agent-home", workArea + "/tmp"].allSatisfy(Self.isOwnedDirectory)
                 add(
                     "folders",
                     "Work area folders exist",
@@ -96,13 +102,18 @@
                     folders ? "agent-home and tmp exist" : "agent-home or tmp is missing or not yours"
                 )
             } else {
-                add("acl", "Developer folder is shared with the agent", false, "choose a session folder first")
-                add("acl-deny", "Dual Control folder is denied to the agent", false, "choose a session folder first")
-                add("folders", "Work area folders exist", false, "choose a session folder first")
+                add("acl", "Developer folder is shared with the agent", false, noCeiling)
+                add("acl-deny", "Dual Control folder is denied to the agent", false, noCeiling)
+                add("folders", "Work area folders exist", false, noCeiling)
             }
 
-            let trusted = Self.isTrustedExecutable(tmux)
-            add("tmux", "tmux is installed", trusted, trusted ? tmux : "\(tmux) is missing or writable by others")
+            if let tmux {
+                let trusted = Self.isTrustedExecutable(tmux)
+                let problem = "the app has no \(AppBundle.tmuxPath), or it could be changed by others"
+                add("tmux", "tmux is in the app", trusted, trusted ? tmux : problem)
+            } else {
+                add("tmux", "tmux is in the app", false, "this is not inside Dual Control.app")
+            }
 
             if let scope, exists {
                 switch Sandbox(scope: scope, runAs: runAs).selfTest() {

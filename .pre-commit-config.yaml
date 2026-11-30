@@ -11,3 +11,10 @@ repos:
         entry: swift format lint --strict --parallel
         language: system
         types: [swift]
+      # The release scrub gate over the published files; a clone without tools/publish has nothing to run.
+      - id: publish-scrub
+        name: publish scrub
+        entry: sh -c 'test ! -e tools/publish/manifest-scrub.sh || exec tools/publish/manifest-scrub.sh'
+        language: system
+        pass_filenames: false
+        always_run: true
