@@ -87,3 +87,46 @@ Make the GitHub release `v<version>` and upload the DMG and `appcast.xml` to it.
 release. Installed copies read the feed from `releases/latest/download/appcast.xml`, so publishing the release (not
 a draft or pre-release) is what offers the update. The first notarised release is installed by hand: 1.0.x
 has no updater.
+
+## Homebrew cask
+
+After the GitHub release is published, write the cask for your tap (`github.com/<owner>/homebrew-tap`):
+
+```sh
+tools/release/make-cask.sh <version>
+```
+
+It writes `dist/<version>/dual-control.rb` with the stapled DMG's SHA-256 and the release's download URL. Publish
+it as `Casks/dual-control.rb` in the tap through the GitHub API, with no local clone (`gh` signed in as the tap's
+owner; `base64` on macOS writes one line):
+
+```sh
+version=<version>
+file=repos/<owner>/homebrew-tap/contents/Casks/dual-control.rb
+old=$(gh api "$file" --jq .sha)   # the current cask's blob; leave out -f sha= below the first time
+gh api -X PUT "$file" -f message="dual-control $version" -f sha="$old" \
+	-f content="$(base64 -i "dist/$version/dual-control.rb")"
+gh api "$file" --jq .content | base64 -D | grep -F "version \"$version\""
+```
+
+The last line reads the published cask back and prints its version line. (With a clone instead: copy the file to
+`Casks/dual-control.rb`, commit and push.)
+
+Homebrew installs from a tap only once the user has tapped it, so users install in two steps:
+
+```sh
+brew tap <owner>/tap
+brew install --cask dual-control
+```
+
+`brew install --cask <owner>/tap/dual-control` alone, and `brew info` on it, stop with "This command requires the
+tap <owner>/tap" until then. To check the cask, tap it and run `brew update`, then `brew style --cask
+<owner>/tap/dual-control` and `brew audit --cask --online <owner>/tap/dual-control` (or with `--new`: that one also
+says the repository is "not notable enough", a rule for homebrew/cask only, not for your own tap). Sparkle keeps
+installed copies up to date (`auto_updates true`), so brew does not update the app itself; publish the new cask with
+each release anyway, so new installs get the latest DMG.
+
+The cask only installs and quits the app. The `claude-agent` user, its sudoers rule and the work area are removed
+by the app's own Setup ▸ Uninstall…, and its caveats tell users to run that before `brew uninstall`. `zap` removes
+the app's support folder, caches and settings in `~/Library`, never anything in `~/Developer` or the logs kept in
+Documents.

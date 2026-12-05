@@ -9,7 +9,7 @@
 
     /// The kernel half of the gatekeeper (D7a), on the real kernel: CHANGING processes reach only the proxy's
     /// port, and through the real proxy the tools git uses pick up the proxy variables and the token.
-    private final class NetFixture {
+    final class NetFixture {
         let base: String
         let scope: SessionScope
 
@@ -34,7 +34,7 @@
 
     /// A TCP listener on 127.0.0.1 that answers every connection once with `reply` after a request head and
     /// records the heads it got.
-    private final class Listener: @unchecked Sendable {
+    final class Listener: @unchecked Sendable {
         let fd: Int32
         let port: UInt16
         private let lock = NSLock()
@@ -185,7 +185,7 @@
     }
 
     /// The hosts a test connector was asked for.
-    private final class Dialed: @unchecked Sendable {
+    final class Dialed: @unchecked Sendable {
         private let lock = NSLock()
         private var list: [String] = []
 

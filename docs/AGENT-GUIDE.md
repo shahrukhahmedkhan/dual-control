@@ -303,6 +303,7 @@ Keep in mind:
 - Always blocked, in every mode: sudo, efuse, keychain (sudo or other privilege escalation, eFuse writes, credentials and the keychain).
 - "Operation not permitted" means the sandbox stopped it: no writes outside the session folder, your HOME and TMPDIR; no reading the owner's home, keychain or SSH keys; no serial port except for a recognised flasher.
 - The internet only through the proxy, to allowed hosts (PyPI, GitHub clone and fetch, Espressif). A "403" names the refused host: ask the owner to allow it. No DNS, no listening sockets, no other ports.
+- HTTPS is verified against the CA file in SSL_CERT_FILE; macOS's trust service is out of reach. pip 24.2 or later on Python 3.10+ needs --use-deprecated=legacy-certs (else "OSStatus -26276"); uv works as is.
 - No push, no merge, no GitHub credentials; the owner pushes (git-and-prs).
 - Limits: output 1 MiB per command, timeout at most 3600 s, write_file 256 KiB, serial_write 4 KiB.
 - When the owner takes over or presses Stop, everything is denied until they hand back or reset.

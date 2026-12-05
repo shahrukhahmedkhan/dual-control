@@ -75,6 +75,8 @@ public enum ESPIDFInstall {
             "XDG_CONFIG_HOME": staging + "/home/.config",
             "PYTHONNOUSERSITE": "1",
             "PIP_CONFIG_FILE": "/dev/null",
+            // No trustd in the sandbox (gap 13): pip verifies with OpenSSL and the CA file. Its Python is 3.10+.
+            "PIP_USE_DEPRECATED": "legacy-certs",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",
         ]) { $1 }
@@ -94,10 +96,14 @@ public enum ESPIDFInstall {
         python=""
         for candidate in ${DC_PYTHON:-} /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3.12 \
         /opt/homebrew/bin/python3.11 /opt/homebrew/bin/python3.10; do
-          if [ -x "$candidate" ]; then python="$candidate"; break; fi
+          if [ -x "$candidate" ] && "$candidate" -I -c 'import ensurepip, sys
+        sys.exit(tuple(int(p) for p in ensurepip.version().split(".")[:2]) < (24, 2))' 2>/dev/null; then
+            python="$candidate"; break
+          fi
         done
         if [ -z "$python" ]; then
-          echo "esp_idf_install: no Python 3.10 or newer. macOS's Python 3.9 leaves the ESP-IDF environment broken. \
+          echo "esp_idf_install: no Python 3.10 or newer with pip 24.2 or newer (it verifies TLS with a CA file). \
+        macOS's Python 3.9 leaves the ESP-IDF environment broken. \
         Ask the owner to click Install Python in Dual Control's window, then try again." >&2
           exit 2
         fi

@@ -90,9 +90,9 @@ send project files to an arbitrary host. So the app runs a **gatekeeper**: an HT
 port the system picks at each start.
 
 - **The kernel keeps agent processes on it.** CHANGING denies every socket, then allows only TCP over IPv4 to
-  `localhost:<proxy port>`, plus Unix sockets in the agent's own HOME and TMPDIR (tmux). There is no DNS (the
-  resolver's socket is out of reach, so lookups cannot carry data out), no UDP, no other port, no listening
-  socket. IPv4 only, so nobody else can squat `[::1]` on the same port. READ-ONLY has no network at all.
+  `localhost:<proxy port>`, plus Unix sockets in the agent's own HOME and TMPDIR (tmux). There is no DNS of its own
+  (the resolver's socket is out of reach), no UDP, no other port, no
+  listening socket. IPv4 only, so nobody else can squat `[::1]` on the same port. READ-ONLY has no sockets at all.
 - **No proxy, no network.** The proxy starts only once the audit log is open. Stop, an audit failure and
   quitting close it and every connection through it; Reset starts a new one with a new port and token. While
   there is none, CHANGING has no allow rule for any port.
@@ -130,8 +130,12 @@ What it doesn't cover:
 - **Data sent to an allowed host.** HTTPS isn't intercepted, so anything inside a tunnel to an allowed host goes
   through. The real case is GitHub: if a prompt injection hands the agent someone else's token, it can push your
   files to their repository over HTTPS. Uploads to PyPI need `upload.pypi.org`, which is not allowed.
-- **Daemons that make connections for a process** (reached through system services rather than sockets) aren't
-  covered by the socket rule. This is an open gap.
+- **System services can't connect for it either.** The socket rule alone didn't cover services the agent asks for
+  work: trustd, asked to check a certificate the agent made, looked up the host name in it and fetched its URL. Every
+  profile now reaches only seven Mach services (logging, notifications, user lookups, preferences, network
+  configuration); trustd, background downloads and LaunchServices (`open <url>`) are refused. TLS is verified
+  against macOS's CA file (`/private/etc/ssl/cert.pem`), so certificates the owner added to the keychain don't
+  count for the agent. Tests and what remains: [THREAT-MODEL.md](THREAT-MODEL.md), gap 13.
 
 ### Devices on your network
 

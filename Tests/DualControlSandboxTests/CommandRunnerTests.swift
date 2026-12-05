@@ -141,8 +141,9 @@
         let names = Set(
             outcome.output.split(separator: "\n").compactMap { $0.split(separator: "=").first.map(String.init) }
         )
-        #expect(names == ["PATH", "HOME", "TMPDIR", "LANG", "TERM"])
+        #expect(names == Set(["PATH", "HOME", "TMPDIR", "LANG", "TERM"] + AgentEnvironment.certificates.keys))
         #expect(outcome.output.contains("HOME=\(session.scope.agentHome)\n"))
+        #expect(outcome.output.contains("SSL_CERT_FILE=\(AgentEnvironment.caFile)\n"))
     }
 
     @Test func theWorkingDirectoryIsTheRequestedFolder() throws {

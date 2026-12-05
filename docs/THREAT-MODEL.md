@@ -91,9 +91,10 @@ remains), **Open** (no control yet), **Accepted** (known and left, with the reas
 |---|---|---|
 | The owner's home, keychain, SSH keys | CHANGING denies reading the owner's home outside the scope (`SandboxProfile.swift:56`); another user | Closed |
 | Everything readable outside the owner's home | CHANGING reads only an allowlist of system and developer folders (`SandboxProfile.changingReadPaths`); `/Users/Shared`, `/Volumes/*`, the rest of `/Library`, `/private/tmp` and other users' files are denied (`Tests/DualControlSandboxTests/ReadScopeTests.swift`) | Closed (C2): see gap 10 |
-| Sending data out (D7a) | no socket except the proxy; the proxy allows only listed hosts; no DNS | Mitigated: see gap 7 (tunnels to allowed hosts) |
+| Sending data out (D7a) | no socket except the proxy; the proxy allows only listed hosts; no DNS | Mitigated: see gap 7 (tunnels to allowed hosts). Gap 13 (system services fetching for the agent): closed |
 | Reaching devices on the LAN (D7b) | only owner-approved private unicast endpoints, through an app forwarder on 127.0.0.1 whose port alone the profile allows; every connection audited (`LANEndpoint.swift`, `LANForwarder.swift`, `Tests/DualControlSandboxTests/LANEndpointEnforcementTests.swift`) | Mitigated: the device itself is reachable as approved (its firmware is the owner's risk); data can leave through it if the device forwards it |
-| DNS as a channel (D7a) | the resolver's socket is out of reach; the proxy decides before it resolves (`GatekeeperProxy.swift:184` before `:219`), so names that aren't allowed are never looked up | Closed |
+| DNS as a channel (D7a) | the resolver's socket is out of reach; the proxy decides before it resolves (`GatekeeperProxy.swift:184` before `:219`), so names that aren't allowed are never looked up | Closed: the agent's own lookups, and trustd's for it (next row) |
+| Connections system services make for the agent (D37) | every profile denies Mach lookups except seven services (`SandboxProfile.machServices`); TLS verifies against the system CA file. Kernel tests: the trustd probe reaches nothing, `open <url>` fails, other services are refused (`SystemServiceEnforcementTests`) | Closed (D38). See gap 13 |
 | The proxy token | in the agent's environment only; other users can't read it; git is kept from storing it in a keychain | Closed. The agent is allowed to know it. |
 | Environment leaking from the owner | `env -i` + allowlist (`Sandbox.swift:115`, `SandboxProfile.swift:157`); IDF variables validated (`Sources/DualControlCore/IDFEnvironment.swift:52`) | Closed. See gap 6 |
 | Notifications on the lock screen | only the tool name (`App/DualControlApp/AppModel.swift:679`) | Closed |
@@ -399,6 +400,62 @@ Also covered: colours (text could be made invisible), notifications, iTerm2 tran
 reach the host, no link payload is attached, and the real view leaves `NSPasteboard.general` unchanged.
 *Remaining:* SwiftTerm still draws Sixel and Kitty images, which can show anything but can't run or copy. Re-check
 `dispatchOsc` whenever SwiftTerm is updated; a test pins the list.
+
+**13. Connections system services make for the agent (D37, closed in D38).** Every agent profile starts with
+`(allow default)` and takes the network away with `(deny network*)`. That rule covers sockets the agent's processes
+open themselves. Before D38 it did not limit Mach lookups, so a process could ask a system service for work, and the
+service connected as itself: outside the agent's sandbox, past the gatekeeper proxy (which only sees connections
+made to it), with no line in the audit log or the feed. Bonjour and the LAN forwarder are not a way round: LAN
+endpoints are IPv4 addresses only, never names or mDNS (`LANEndpoint.swift:7`), the forwarder connects only to the
+approved address, and multicast needs a socket.
+
+Found in D37 (macOS 26.4, `sandbox-exec` as the owner's user): a certificate made with `/usr/bin/openssl`, its
+Authority Information Access pointing at `http://<name>:<port>/<path>`, given to `security verify-cert`, made trustd
+look `<name>` up in public DNS and fetch the URL, also with `-L` and from a renamed copy of `security`. The name and
+path were the process's choice, so anything the agent could read could leave, unseen. `dscacheutil` host lookups
+were refused (opendirectoryd checks the caller's network rules).
+
+*The fix:* every profile (CHANGING and flashing, READ-ONLY, INSTALLING, the owner's toolchain copy) denies
+`mach-lookup` and then allows seven services (`SandboxProfile.machServices`, `SandboxProfile.swift:72`; the rules at
+`:154`, `:206`, `:234`, `:296`): logd, notifyd, opendirectoryd's libinfo and membership, cfprefsd (agent and daemon)
+and configd. The list comes from tracing, not guessing: Mach lookups reported (`(allow mach-lookup (with report))`)
+under the agent's network rules while running zsh, tmux, make, clang, xcrun, xcodebuild, `swift build`, a Python
+venv, pip, uv, git, curl and `security`; then the same work with everything else denied. All of it ran, and an
+ESP-IDF v5.4 `idf.py build` of hello_world gave the same image. What stops working is everything that needs
+trustd: Security.framework cannot evaluate trust in the sandbox (no fallback to the system trustd either: tested),
+so `codesign -v` fails and tools that verify TLS with it must use a CA file instead. The agent's environment points
+OpenSSL, LibreSSL (curl, git), rustls (uv), Python, requests and pip at macOS's own `/private/etc/ssl/cert.pem`
+(`AgentEnvironment.certificates`, `SandboxProfile.swift:364`): kept by system updates, protected by SIP, nothing to
+export at setup. The proxy only tunnels, so the system's roots are the right ones. pip 24.2 and later on Python 3.10+
+uses Security.framework even with `--cert` unless told `--use-deprecated=legacy-certs`, which pip before 24.2
+rejects, so only the install job sets it (`ESPIDFInstall.swift:79`) and its Python must bundle pip 24.2 or later
+(`:99`).
+
+*Evidence:* kernel tests in `SystemServiceEnforcementTests`, through `Sandbox` with the real profiles:
+- the D37 probe (and a renamed copy of `security`) in CHANGING, READ-ONLY and INSTALLING reaches nothing; a control
+  run with the network rules alone, last so no cache hides the agent's attempts, still makes trustd fetch, so the
+  test fails if the probe stops proving anything;
+- direct `bootstrap_look_up` calls: the seven answer; trustd, trustd.agent, TrustEvaluationAgent, nsurlsessiond,
+  coreservicesd, launchservicesd, lsd.mapdb, lsd.open, quarantine-resolver, distnoted, SecurityServer, analyticsd
+  and a name that does not exist are refused by the sandbox (1100), not reported missing;
+- `open http://127.0.0.1:<port>/…` fails and the listener gets nothing (before: it opened the browser);
+- Bonjour browsing (`dns-sd -B`) fails: mDNSResponder's socket is out of reach;
+- the CA file is readable in CHANGING, READ-ONLY and INSTALLING;
+- through the real gatekeeper proxy to a local HTTPS server with its own CA: curl, git, pip (as the install job runs
+  it) and uv verify and connect; curl with the system CA file refuses the test server, so verification is on.
+With the Mach rules taken out, the trustd, lookup and `open` tests fail.
+
+Not separately tested, now covered by the allowlist: cfprefsd and distnoted carry settings and notifications, not
+network (distnoted is no longer reachable; cfprefsd's persistence risk is the Tampering row); configd only reads
+network configuration. Not run as `claude-agent`: the tests run as the owner's user. The rule is checked by the
+kernel against the calling process's sandbox by service name, so it holds whatever bootstrap namespace `sudo` leaves
+the agent; an owner-run check as `claude-agent` is in the D38 notes.
+
+*Residual risk:* the services left can be asked for user and group details, preferences, notifications and network
+configuration; none of them fetches or opens anything for the caller. A tool that verifies TLS only with
+Security.framework (Swift's URLSession, `--native-tls` builds) fails instead of connecting; it could not use the
+proxy before either (it ignores the proxy variables). Roots the owner added to the keychain (a company proxy) are
+not in the CA file. *Status:* Closed. The VM (D10) remains the full answer to system services.
 
 ## Order for D9
 

@@ -11,7 +11,9 @@
     private let repo = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     private let release = repo.appendingPathComponent("tools/release")
-    private let scripts = ["build-release.sh", "make-dmg.sh", "notarize.sh", "make-appcast.sh", "vm-test.sh"]
+    private let scripts = [
+        "build-release.sh", "make-dmg.sh", "notarize.sh", "make-appcast.sh", "make-cask.sh", "vm-test.sh",
+    ]
     /// D35: tools/publish is lab-only, as in the pre-commit hook. The public export is tested without it and
     /// without a .git; a public clone has a .git again.
     private let inTheLab = FileManager.default.fileExists(atPath: repo.appendingPathComponent("tools/publish").path)
@@ -506,6 +508,54 @@
         }
         #expect(!script.contains("--ed-key-file"))
         #expect(!script.contains("-s "))
+    }
+
+    /// D37: the cask is made only from the notarised DMG.
+    @Test func theCaskNeedsANotarisedDMG() throws {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("dc-cask-test-\(getpid())")
+        defer { try? FileManager.default.removeItem(at: out) }
+        var result = try run("make-cask.sh", ["1.1.0"], ["DC_RELEASE_DIR": out.path])
+        #expect(result.status == 1 && result.output.contains("DualControl-1.1.0.dmg is missing"))
+        let folder = out.appendingPathComponent("1.1.0")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: folder.appendingPathComponent("DualControl-1.1.0.dmg"))
+        result = try run("make-cask.sh", ["1.1.0"], ["DC_RELEASE_DIR": out.path])
+        #expect(result.status == 1 && result.output.contains("the DMG is not stapled"))
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("dual-control.rb").path))
+        result = try run("make-cask.sh", ["1.1"])
+        #expect(result.status != 0 && result.output.contains("is not a version"))
+    }
+
+    /// D37: brew installs and quits the app, nothing more. The agent user, the sudoers rule and the work area are the
+    /// app's own Uninstall's, which the caveats send the user to; zap keeps away from ~/Developer and Documents.
+    @Test func theCaskLeavesTheAgentToTheAppsUninstall() throws {
+        let script = try text(path("make-cask.sh"))
+        for line in [
+            "releases/download/v#{version}/DualControl-#{version}.dmg", "strategy :github_latest", "auto_updates true",
+            "depends_on arch: :arm64", "depends_on macos: :sonoma", "app \"DualControl.app\"",
+            "uninstall quit: \\\"$bundle_id\\\"", "Setup… ▸ Uninstall…",
+        ] {
+            #expect(script.contains(line), "\(line)")
+        }
+        for word in ["sudo", "dscl", "Developer", "Documents", "delete:", "script:", "launchctl", "pkgutil"] {
+            #expect(!script.split(separator: "\n").contains { $0.contains("say") && $0.contains(word) }, "\(word)")
+        }
+    }
+
+    /// D39: Homebrew refuses a cask from a tap the user has not tapped, so every install line taps it first.
+    @Test func theBrewInstallTapsFirst() throws {
+        let readme = try text(repo.appendingPathComponent("README.md").path)
+        let release = try text(path("README.md"))
+        let script = try text(path("make-cask.sh"))
+        for (name, file, tap) in [
+            ("README.md", readme, "brew tap shahrukhahmedkhan/tap"),
+            ("make-cask.sh", script, "brew tap shahrukhahmedkhan/tap"),
+            ("tools/release/README.md", release, "brew tap <owner>/tap"),
+        ] {
+            #expect(file.contains(tap) && file.contains("brew install --cask dual-control"), "\(name)")
+        }
+        #expect(!readme.contains("tap/dual-control") && !readme.contains("is to follow"))
+        #expect(release.contains("gh api -X PUT") && release.contains("homebrew-tap/contents/Casks/dual-control.rb"))
     }
 
     /// Xcode's own signing of the helpers: a timestamp for a real identity, none for ad-hoc.

@@ -254,7 +254,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.6;
+				MARKETING_VERSION = 1.1.7;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.dualcontrol.app.debug;
 				PRODUCT_MODULE_NAME = DualControl;
 				SPARKLE_PUBLIC_KEY = "";
@@ -281,7 +281,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.6;
+				MARKETING_VERSION = 1.1.7;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.dualcontrol.app;
 				PRODUCT_MODULE_NAME = DualControl;
 				SPARKLE_PUBLIC_KEY = "";

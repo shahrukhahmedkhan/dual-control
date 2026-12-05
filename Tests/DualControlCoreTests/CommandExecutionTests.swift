@@ -90,7 +90,14 @@ private func started(_ attempt: StartAttempt) throws -> Launch {
 @Test func commandsGetOnlyTheMinimalEnvironment() throws {
     let scope = try SessionScope(ceiling: "/work", root: "/work/p")
     let variables = AgentEnvironment.commandVariables(scope: scope)
-    #expect(Set(variables.keys) == ["PATH", "HOME", "TMPDIR", "LANG", "TERM"])
+    #expect(
+        Set(variables.keys) == Set(["PATH", "HOME", "TMPDIR", "LANG", "TERM"] + AgentEnvironment.certificates.keys)
+    )
+    // Gap 13: TLS verifies against the system's CA file; the sandbox has no trustd.
+    #expect(AgentEnvironment.certificates.values.allSatisfy { $0 == AgentEnvironment.caFile })
+    #expect(AgentEnvironment.caFile == "/private/etc/ssl/cert.pem")
+    let terminal = AgentEnvironment.variables(scope: scope)
+    #expect(AgentEnvironment.certificates.allSatisfy { terminal[$0.key] == $0.value })
     #expect(variables["HOME"] == scope.agentHome)
     #expect(variables["TMPDIR"] == scope.agentTmp + "/")
     #expect(variables["TERM"] == "dumb")

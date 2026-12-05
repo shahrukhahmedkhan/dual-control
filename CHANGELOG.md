@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.7
+
+- Security: the assistant's programs can no longer get macOS services to connect for them. Before, checking a
+  certificate the assistant made could send data to any host, past the proxy and unlogged; opening a link could
+  hand it to your browser. HTTPS is now checked against macOS's own certificate list, so certificates you added to
+  your keychain yourself don't count for the assistant.
+
 ## 1.1.6
 
 The first signed and notarised release. Everything since 1.0.x:

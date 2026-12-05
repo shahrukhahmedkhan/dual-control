@@ -425,3 +425,43 @@ func onlyABundlesOwnTmuxOutsideTheDeveloperFolderIsAllowed(_ path: String) throw
     #expect(profile.contains(#"(allow file-read* process-exec (literal "\#(tmux)"))"#))
     #expect(profile.contains(#"(deny file-write* (subpath "/Applications/DualControl.app"))"#))
 }
+
+// MARK: - System services (gap 13)
+
+/// Every profile, for checks that hold in all of them.
+private func everyProfile() throws -> [(name: String, lines: [String])] {
+    let scope = try #require(scope)
+    let install = scope.toolchains + "/esp-idf-v5.4"
+    return [
+        ("changing", lines(try SandboxProfile.changing(scope: scope, proxyPort: 4000))),
+        ("flashing", lines(try SandboxProfile.changing(scope: scope, serialPort: "/dev/cu.usbserial-1"))),
+        ("readOnly", lines(try SandboxProfile.readOnly(scope: scope))),
+        ("installing", lines(try SandboxProfile.installing(scope: scope, proxyPort: 4000))),
+        ("toolchainCopy", lines(try SandboxProfile.toolchainCopy(scope: scope, install: install))),
+    ]
+}
+
+@Test func everyProfileReachesOnlyTheListedSystemServices() throws {
+    let allow =
+        "(allow mach-lookup "
+        + SandboxProfile.machServices.map { #"(global-name "\#($0)")"# }.joined(separator: " ") + ")"
+    for (name, profile) in try everyProfile() {
+        let deny = try #require(position("(deny mach-lookup)", in: profile), "\(name)")
+        let allowed = try #require(position(allow, in: profile), "\(name)")
+        #expect(deny < allowed, "\(name)")
+        // No other rule names Mach services, so nothing later widens the list.
+        #expect(profile.filter { $0.contains("mach-") } == ["(deny mach-lookup)", allow], "\(name)")
+    }
+}
+
+@Test func theListHasNoServiceThatFetchesOrOpensForTheAgent() {
+    // Measured (D38): these fetch URLs, open them in the owner's apps, or evaluate trust (with fetches).
+    for service in [
+        "com.apple.trustd", "com.apple.trustd.agent", "com.apple.TrustEvaluationAgent", "com.apple.nsurlsessiond",
+        "com.apple.CoreServices.coreservicesd", "com.apple.coreservices.launchservicesd", "com.apple.lsd.mapdb",
+        "com.apple.lsd.open", "com.apple.SecurityServer", "com.apple.analyticsd",
+    ] {
+        #expect(!SandboxProfile.machServices.contains(service), "\(service)")
+    }
+    #expect(SandboxProfile.machServices.allSatisfy { $0.hasPrefix("com.apple.") && !$0.contains("\"") })
+}

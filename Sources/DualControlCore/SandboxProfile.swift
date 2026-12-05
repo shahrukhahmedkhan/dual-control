@@ -19,6 +19,7 @@
 ///   write. The owner's toolchain folder is writable in none of them.
 ///
 /// Both end by denying the scope's protected paths (the Dual Control repo), so no earlier allow can reach them.
+/// Every profile may look up only `machServices`, so no system service fetches or opens anything for the agent.
 public enum SandboxProfile {
     /// Why a profile cannot be made.
     public enum Error: Swift.Error, Equatable {
@@ -60,6 +61,25 @@ public enum SandboxProfile {
     /// No set-user-ID or set-group-ID bit (D29b): Uninstall's chown by root keeps them, so the agent's setuid
     /// program would run as the owner. Seatbelt applies the mask to the mode being set, on files and folders.
     public static let setugidDeny = "(deny file-write-mode (file-mode #o6000))"
+
+    /// The only Mach services an agent process may look up (gap 13): logging, notifications, user and group
+    /// lookups, preferences and the network configuration (read only). Measured on macOS 26 with shells, tmux, make,
+    /// clang, xcodebuild, swift build, an ESP-IDF build, Python, pip, uv, git and curl. Every other service is
+    /// refused, among them those that act for the caller: trustd fetches a certificate's issuer, OCSP and CRL URLs,
+    /// nsurlsessiond downloads, LaunchServices opens URLs in the owner's apps. Without trustd, Security.framework
+    /// cannot evaluate trust, so the agent's tools verify TLS against a CA file (`AgentEnvironment.certificates`).
+    /// opendirectoryd's libinfo already refuses host lookups to a process without network (D37).
+    public static let machServices = [
+        "com.apple.logd", "com.apple.system.notification_center", "com.apple.system.opendirectoryd.libinfo",
+        "com.apple.system.opendirectoryd.membership", "com.apple.cfprefsd.agent", "com.apple.cfprefsd.daemon",
+        "com.apple.SystemConfiguration.configd",
+    ]
+
+    /// The rules for `machServices`, after `(allow default)`.
+    static let machLookup = [
+        "(deny mach-lookup)",
+        "(allow mach-lookup " + machServices.map { #"(global-name "\#($0)")"# }.joined(separator: " ") + ")",
+    ]
 
     /// The profile for `changing` actions and the shared terminal; with `serialPort`, for a recognised flasher or
     /// monitor that may open only that `/dev/cu.*` port. With `proxyPort`, the only network it reaches is the
@@ -130,6 +150,8 @@ public enum SandboxProfile {
             // D11: the app's model relay, which holds the owner's key; the agent gets only a session token.
             relayPort.map { #"(allow network-outbound (remote tcp4 "localhost:\#($0)"))"# },
             lan.isEmpty ? nil : lan.joined(separator: "\n"),
+            // No system service that could fetch or open something for the agent (gap 13).
+            machLookup.joined(separator: "\n"),
             // Reads: an allowlist. System and developer folders, then, in the owner's home, only the session and
             // the agent's work area.
             outsideHome,
@@ -181,6 +203,7 @@ public enum SandboxProfile {
             "(allow default)",
             "(deny network*)",
             proxyPort.map { #"(allow network-outbound (remote tcp4 "localhost:\#($0)"))"# },
+            machLookup.joined(separator: "\n"),
             outsideHome,
             "(deny file-read* (subpath \(home)))",
             "(allow file-read* \(try subpaths([scope.toolchainStaging])))",
@@ -208,6 +231,7 @@ public enum SandboxProfile {
             "(version 1)",
             "(allow default)",
             "(deny network*)",
+            machLookup.joined(separator: "\n"),
             outsideHome,
             "(deny file-read* (subpath \(home)))",
             "(allow file-read* \(try subpaths([scope.toolchainStaging, install])))",
@@ -269,6 +293,7 @@ public enum SandboxProfile {
             "(version 1)",
             "(allow default)",
             "(deny network*)",
+            machLookup.joined(separator: "\n"),
             "(deny file-write*)",
             #"(allow file-write-data (literal "/dev/null") (literal "/dev/tty"))"#,
             "(deny file-read*)",
@@ -328,14 +353,28 @@ public enum AgentEnvironment {
     /// System folders first, so bare names such as `ls` are the system's.
     public static let path = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
 
+    /// The CA file TLS is verified against: macOS's own, kept by system updates and protected by SIP. The sandbox has
+    /// no trustd (gap 13), so Security.framework cannot evaluate trust; the proxy only tunnels, so the system's roots
+    /// are the right ones.
+    public static let caFile = "/private/etc/ssl/cert.pem"
+
+    /// Points OpenSSL, LibreSSL (curl, git), rustls (uv), Python, requests and pip at `caFile`. pip 24.2+ on Python
+    /// 3.10+ still uses Security.framework unless told `--use-deprecated=legacy-certs`, which older pip rejects, so
+    /// only the install job, whose Python is new enough, sets it (`ESPIDFInstall.environment`).
+    public static let certificates = [
+        "SSL_CERT_FILE": caFile, "CURL_CA_BUNDLE": caFile, "GIT_SSL_CAINFO": caFile, "REQUESTS_CA_BUNDLE": caFile,
+        "PIP_CERT": caFile,
+    ]
+
     /// The allowlist for `run_command`: nothing else, and nothing from the owner's environment.
     public static func commandVariables(scope: SessionScope) -> [String: String] {
         ["PATH": path, "HOME": scope.agentHome, "TMPDIR": scope.agentTmp + "/", "LANG": "en_US.UTF-8", "TERM": "dumb"]
+            .merging(certificates) { $1 }
     }
 
     /// Variables for the shared terminal in `scope`'s session folder.
     public static func variables(scope: SessionScope) -> [String: String] {
-        [
+        let variables = [
             "HOME": scope.agentHome,
             "TMPDIR": scope.agentTmp + "/",
             "TMUX_TMPDIR": scope.agentTmp,
@@ -348,6 +387,7 @@ public enum AgentEnvironment {
             "SHELL": "/bin/zsh",
             "TERM": "xterm-256color",
         ]
+        return variables.merging(certificates) { $1 }
     }
 }
 

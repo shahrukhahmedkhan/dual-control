@@ -103,7 +103,14 @@ There are two workflows:
 
 Dual Control runs on Apple silicon Macs with macOS 14 or newer.
 
-1. Download Dual Control from [Releases](https://github.com/shahrukhahmedkhan/dual-control/releases) (a signed and notarised DMG, from 1.1.6 on; a Homebrew cask, `brew install --cask shahrukhahmedkhan/tap/dual-control`, is to follow). Drag it to Applications and open it.
+1. Download Dual Control from [Releases](https://github.com/shahrukhahmedkhan/dual-control/releases) (a signed and notarised DMG, from 1.1.6 on). Drag it to Applications and open it. Or install the same DMG with Homebrew, from the project's own tap:
+
+   ```sh
+   brew tap shahrukhahmedkhan/tap
+   brew install --cask dual-control
+   ```
+
+   Tapping adds the [tap repository](https://github.com/shahrukhahmedkhan/homebrew-tap) to Homebrew's list of sources; Homebrew asks you to do that yourself for any tap that isn't its own. Either way the app then updates itself. Before `brew uninstall`, run the app's [Setup… ▸ Uninstall…](#uninstall): Homebrew removes only the app, not the agent user.
 2. Click **Set up**. The window lists every change first; macOS asks for your password once.
 3. Click **Connect Claude Desktop**, check the change, then restart Claude Desktop.
 4. Choose a folder under `~/Developer`. Ask Claude: "check Dual Control's status".
@@ -143,6 +150,7 @@ Day-to-day use is in [docs/USING.md](docs/USING.md). There are also guides for [
 - One session folder at a time, under `~/Developer`.
 - Files the assistant writes are normal files. Read them before you run them yourself.
 - The assistant can't discover devices on your network. You have to tell it the address.
+- The assistant's programs check HTTPS certificates against macOS's own list (`/private/etc/ssl/cert.pem`). Certificates you added to your keychain yourself, such as a company proxy's, don't count for them.
 - Early software: used daily on real hardware, with one user so far.
 
 ## Plans

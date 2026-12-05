@@ -128,6 +128,10 @@ private func supervisor(_ mode: ApprovalMode) throws -> Supervisor {
     #expect(environment["PYTHONNOUSERSITE"] == "1" && environment["PIP_CONFIG_FILE"] == "/dev/null")
     #expect(environment["GIT_CONFIG_GLOBAL"] == "/dev/null" && environment["GIT_CONFIG_NOSYSTEM"] == "1")
     #expect(!environment.values.contains { $0.contains("agent-home") })
+    // Gap 13: no trustd in the sandbox, so pip (24.2+ on Python 3.10+) verifies with the CA file, not truststore.
+    #expect(environment["PIP_USE_DEPRECATED"] == "legacy-certs" && environment["PIP_CERT"] == AgentEnvironment.caFile)
+    // Older pip rejects that setting, so a Python whose bundled pip is older than 24.2 is skipped.
+    #expect(ESPIDFInstall.script.contains("ensurepip.version().split(\".\")[:2]) < (24, 2)"))
 }
 
 @Test func theSameScriptThroughRunCommandIsCheckedLikeAnyOther() throws {
