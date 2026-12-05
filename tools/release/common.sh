@@ -18,8 +18,8 @@ $sparkle_b/Autoupdate \
 $sparkle_b/Updater.app/Contents/MacOS/Updater \
 $sparkle_b/Sparkle \
 Contents/Helpers/dualcontrol-shim Contents/Helpers/tmux Contents/MacOS/DualControl"
-# The oldest macOS a Mach-O may be built for. The app and its helpers target 14. Sparkle's prebuilt binaries target
-# what Sparkle 2.10.1 declares (12); they still run only inside this app, which needs 14.
+# The oldest macOS a Mach-O may be built for. The app and its helpers target 26. Sparkle's prebuilt binaries target
+# what Sparkle 2.10.1 declares (12); they still run only inside this app, which needs 26.
 sparkle_minos=12
 
 say() { printf '%s\n' "$*"; }
@@ -78,7 +78,7 @@ team_of() {
 }
 
 # Stops unless the app at $1 is signed the release way: the whole bundle verifies; every Mach-O in it is one of
-# $machos, arm64 only, for macOS 14 or newer, with the hardened runtime and no entitlements. With a real identity
+# $machos, arm64 only, for macOS 26 or newer, with the hardened runtime and no entitlements. With a real identity
 # ($2 not "-"): each is signed by Developer ID Application with a secure timestamp, all by one team. Prints the
 # Team ID (or "ad-hoc").
 verify_app() {
@@ -101,10 +101,10 @@ verify_app() {
 		build=$(/usr/bin/xcrun vtool -show-build "$file")
 		minos=$(printf '%s\n' "$build" | /usr/bin/awk '$1 == "minos" {print $2; exit}')
 		sdk=$(printf '%s\n' "$build" | /usr/bin/awk '$1 == "sdk" {print $2; exit}')
-		floor=14
+		floor=26
 		case $path in "$sparkle"/*) floor=$sparkle_minos ;; esac
 		[ "${minos%%.*}" -ge "$floor" ] 2>/dev/null || fail "$path is built for macOS $minos, not $floor or newer"
-		[ "${sdk%%.*}" -ge 14 ] 2>/dev/null || fail "$path is linked against the macOS $sdk SDK, not 14 or newer"
+		[ "${sdk%%.*}" -ge 26 ] 2>/dev/null || fail "$path is linked against the macOS $sdk SDK, not 26 or newer"
 		info=$(signature_of "$file")
 		printf '%s\n' "$info" | /usr/bin/grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' ||
 			fail "$path does not have the hardened runtime"

@@ -95,6 +95,8 @@ final class SetupModel {
     /// True from the confirmation on, even if it stopped: nothing may share, make the agent's folders or write
     /// settings again in this run of the app (D29).
     private(set) var uninstallStarted = false
+    /// True once the settings are set to go again after the app exits (D42), so that is started only once.
+    @ObservationIgnored private var settingsGoAfterExit = false
 
     // MARK: - Steps
 
@@ -124,11 +126,10 @@ final class SetupModel {
         return .done
     }
 
-    /// Permissions: Local Network asked for once (macOS 15+), and not denied.
+    /// Permissions: Local Network asked for once, and not denied.
     var permissionsState: StepState {
         switch localNetwork {
         case nil: return .todo([])
-        case .notNeeded: return .done
         case .denied:
             return .todo([
                 "macOS blocks Dual Control from the local network. Only LAN devices need it: in "
@@ -400,6 +401,8 @@ final class SetupModel {
             uninstallCommands = UninstallGuide.commands(uninstallCommands, workAreaKept: outcome.workAreaKept)
             saveUninstallReport(uninstaller)
             forgetSettings()
+            // On macOS 27 they were there again after Quit (D42): once more after the exit, however it comes.
+            if !settingsGoAfterExit { settingsGoAfterExit = uninstaller.removeSettingsAfterExit() }
             isUninstalling = false
             uninstallFinished = true
         }

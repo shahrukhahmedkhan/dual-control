@@ -14,8 +14,14 @@ struct DualControlApp: App {
         Window("Dual Control", id: "main") {
             ContentView(model: model)
                 .onAppear { delegate.model = model }
-                // Sparkle writes its settings when it checks; after Uninstall it may not check again (D29).
-                .onChange(of: model.setup.uninstallStarted) { _, started in if started { updates.stop() } }
+                // Sparkle writes its settings when it checks; after Uninstall it may not check again (D29), and
+                // AppKit saves no window state (D42).
+                .onChange(of: model.setup.uninstallStarted) { _, started in
+                    if started {
+                        updates.stop()
+                        delegate.stopSavingState()
+                    }
+                }
         }
         .commands {
             CommandGroup(after: .appInfo) {
@@ -36,6 +42,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Once Uninstall has started: no window restoration, frame autosave or relaunch at login, which AppKit keeps in
+    /// the settings or beside them (D42). The registered default lives in memory only; nothing is written for it.
+    @MainActor func stopSavingState() {
+        UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
+        for window in NSApp.windows {
+            window.isRestorable = false
+            window.setFrameAutosaveName("")
+        }
+        NSApp.disableRelaunchOnLogin()
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {

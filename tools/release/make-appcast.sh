@@ -79,7 +79,7 @@ date=$(LC_ALL=C /bin/date -u '+%a, %d %b %Y %H:%M:%S +0000')
 	say "      <pubDate>$date</pubDate>"
 	say "      <sparkle:version>$build</sparkle:version>"
 	say "      <sparkle:shortVersionString>$version</sparkle:shortVersionString>"
-	say '      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>'
+	say '      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>'
 	say "      <sparkle:releaseNotesLink>$releases/tag/v$version</sparkle:releaseNotesLink>"
 	say "      <enclosure url=\"$releases/download/v$version/DualControl-$version.dmg\" $signature type=\"application/octet-stream\"/>"
 	say '    </item>'

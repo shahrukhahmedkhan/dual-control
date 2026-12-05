@@ -2,7 +2,7 @@
 # Dual Control: the clean-machine test (D20), the gate for every release. Run it yourself on a Mac with tart
 # (brew trust openai/tools && brew install openai/tools/tart); tools/release/vm-test.md has the whole procedure.
 #
-#     tools/release/vm-test.sh <DualControl-<version>.dmg> <14|15|26|27> [--keep]
+#     tools/release/vm-test.sh <DualControl-<version>.dmg> <26|27> [--keep]
 #
 # It clones a fresh macOS VM (Cirrus Labs' vanilla image for that macOS; user admin, password admin), shares the
 # DMG's folder with it read-only, installs the DMG the way a download would (quarantined), and times each step
@@ -21,7 +21,7 @@ fail() {
 }
 
 [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = --keep ]; } || {
-	say "usage: tools/release/vm-test.sh <DualControl-<version>.dmg> <14|15|26|27> [--keep]" >&2
+	say "usage: tools/release/vm-test.sh <DualControl-<version>.dmg> <26|27> [--keep]" >&2
 	exit 2
 }
 [ -n "$tart" ] || fail "tart is not installed (brew trust openai/tools && brew install openai/tools/tart)"
@@ -33,11 +33,9 @@ DualControl-*.dmg) ;;
 *) fail "$dmg_name is not a DualControl-<version>.dmg" ;;
 esac
 case $2 in
-14) image=ghcr.io/cirruslabs/macos-sonoma-vanilla:latest ;;
-15) image=ghcr.io/cirruslabs/macos-sequoia-vanilla:latest ;;
 26) image=ghcr.io/cirruslabs/macos-tahoe-vanilla:latest ;;
 27) image=ghcr.io/cirruslabs/macos-golden-gate-vanilla:latest ;;
-*) fail "macOS $2 is not one of 14, 15, 26, 27" ;;
+*) fail "macOS $2 is not one of 26, 27 (Dual Control needs macOS 26 or newer)" ;;
 esac
 keep=${3:-}
 vm="dual-control-test-$2"
@@ -66,20 +64,42 @@ vm_input() {
 		-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$work/known_hosts" "admin@$ip" "$@"
 }
 vm() { vm_input "$@" </dev/null; }
-# Waits for Enter after a step done by hand, and logs how long it took.
+# Waits for Enter after a step done by hand, and logs how long it took. With a third argument, the step may be
+# skipped: "skip" logs it as skipped with that argument, not as a failure, and sets skipped=1.
 by_hand() {
 	started=$(now)
+	skipped=0
 	say ""
 	say "In the VM: $1"
-	printf 'Press Enter here when it is done (or type "fail" and Enter if it did not work): '
+	if [ $# -ge 3 ]; then
+		printf 'Press Enter here when it is done (or type "skip" and Enter if you skipped it, "fail" if it did not work): '
+	else
+		printf 'Press Enter here when it is done (or type "fail" and Enter if it did not work): '
+	fi
 	read -r answer
 	took=$(($(now) - started))
-	if [ "$answer" = fail ]; then log "FAIL  $2 (${took}s, by hand)"; else log "ok    $2 (${took}s, by hand)"; fi
+	if [ "$answer" = fail ]; then
+		log "FAIL  $2 (${took}s, by hand)"
+	elif [ "$answer" = skip ] && [ $# -ge 3 ]; then
+		skipped=1
+		log "skip  $2 ($3)"
+	else
+		log "ok    $2 (${took}s, by hand)"
+	fi
 }
 # Asks what was seen in the VM and logs the answer as a note.
 ask() {
 	printf '%s ' "$1"
 	read -r answer
+	log "note  $2: ${answer:-(no answer)}"
+}
+# The same, asked again until there is an answer: for a question whose note would otherwise read as a yes.
+ask_until() {
+	answer=
+	while [ -z "$answer" ]; do
+		printf '%s ' "$1"
+		read -r answer || break
+	done
 	log "note  $2: ${answer:-(no answer)}"
 }
 
@@ -143,8 +163,9 @@ vm "/usr/bin/open \"\$HOME/Downloads/$dmg_name\""
 by_hand "in the DMG's Finder window, drag Dual Control onto Applications. Then eject the DMG (the eject button \
 next to it in the Finder sidebar)." "install by drag"
 # D29: the window's layout is written without Finder, so only a look at it shows that Finder reads it.
-ask "Did the DMG window show the light background with the arrow and \"Drag Dual Control onto Applications\", the \
-app on the left and Applications on the right, no toolbar? [y/n, or what it showed]" "DMG window as designed"
+ask_until "Did the DMG window show the light background with the arrow and \"Drag Dual Control onto Applications\", \
+the app on the left and Applications on the right, no toolbar? [y/n, or what it showed]" \
+	"DMG window as designed? (y/n, or what it showed)"
 vm '[ -d /Applications/DualControl.app ]' || fail "/Applications/DualControl.app is not there"
 if vm '/usr/bin/xattr -p com.apple.quarantine /Applications/DualControl.app' >"$work/quarantine.txt" 2>&1; then
 	log "ok    the installed app is quarantined, as a download is: $(/bin/cat "$work/quarantine.txt")"
@@ -187,24 +208,22 @@ by_hand "click Set up… and enter the password (admin) when macOS asks. Wait fo
 by_hand "click Connect Claude Desktop…, then Write the change. Wait for step 2 to turn green." "Connect"
 by_hand "click Choose folder… and choose Developer/vm-test in the home folder. Wait for step 3 to turn green." \
 	"Choose folder"
-if [ "$2" != 14 ]; then
-	by_hand "click Allow Local Network… and allow it when macOS asks." "Local Network"
-	# It can pass in seconds without macOS asking (the 1.1.1 run took 2 s): say whether it did.
-	ask "Did macOS show the Local Network prompt? [y/n]" "macOS showed the Local Network prompt (y/n)"
-	log "note  Local Network after Allow: $(local_network | /usr/bin/tr '\n' ' ')asked=$(vm \
-		'/usr/bin/defaults read dev.dualcontrol.app localNetworkAsked' 2>/dev/null || printf 'not set')"
-	# What the network extension daemons said about the app since it was opened, without the UUID cache's
-	# retries, and any prompt they showed.
-	vm "/usr/bin/log show --start '$launched' --style compact --predicate 'subsystem == \"com.apple.networkextension\" \
+by_hand "click Allow Local Network… and allow it when macOS asks." "Local Network"
+# It can pass in seconds without macOS asking (the 1.1.1 run took 2 s): say whether it did.
+ask "Did macOS show the Local Network prompt? [y/n]" "macOS showed the Local Network prompt (y/n)"
+log "note  Local Network after Allow: $(local_network | /usr/bin/tr '\n' ' ')asked=$(vm \
+	'/usr/bin/defaults read dev.dualcontrol.app localNetworkAsked' 2>/dev/null || printf 'not set')"
+# What the network extension daemons said about the app since it was opened, without the UUID cache's
+# retries, and any prompt they showed.
+vm "/usr/bin/log show --start '$launched' --style compact --predicate 'subsystem == \"com.apple.networkextension\" \
 OR process == \"nehelper\" OR process == \"UserNotificationCenter\"'" >"$work/local-network.txt" 2>&1 || true
-	/usr/bin/grep -iE 'dualcontrol|prompt|alert|local network' "$work/local-network.txt" |
-		/usr/bin/grep -vE 'UUID cache|retry|[Pp]opulat|Cache was|already in the cache|in LaunchServices|using neagent' \
-			>"$work/local-network-app.txt" || true
-	log "note  Local Network log lines about the app: $(/usr/bin/wc -l <"$work/local-network-app.txt" |
-		/usr/bin/tr -d ' '), the first 15:"
-	/usr/bin/head -n 15 "$work/local-network-app.txt" | /usr/bin/cut -c1-300 | /usr/bin/sed 's/^/      /' |
-		/usr/bin/tee -a "$report"
-fi
+/usr/bin/grep -iE 'dualcontrol|prompt|alert|local network' "$work/local-network.txt" |
+	/usr/bin/grep -vE 'UUID cache|retry|[Pp]opulat|Cache was|already in the cache|in LaunchServices|using neagent' \
+		>"$work/local-network-app.txt" || true
+log "note  Local Network log lines about the app: $(/usr/bin/wc -l <"$work/local-network-app.txt" |
+	/usr/bin/tr -d ' '), the first 15:"
+/usr/bin/head -n 15 "$work/local-network-app.txt" | /usr/bin/cut -c1-300 | /usr/bin/sed 's/^/      /' |
+	/usr/bin/tee -a "$report"
 
 # The first status, through the app's shim, the way Claude Desktop starts it.
 vm '(
@@ -267,18 +286,16 @@ log "note  sandbox and TCC lines on rm, rmdir, dscl and the app during Uninstall
 	/usr/bin/grep 'System Policy' "$work/deny-app.txt" || true
 	/usr/bin/grep -v 'System Policy' "$work/deny-app.txt" || true
 } | /usr/bin/head -n 20 | /usr/bin/cut -c1-400 | /usr/bin/sed 's/^/      /' | /usr/bin/tee -a "$report"
-# The same rmdir by hand in the VM's Terminal (no Full Disk Access), while claude-agent may still exist. Only an
-# empty folder can go this way.
 if vm '[ -d "$HOME/Developer/.dual-control" ]'; then
 	log "note  ~/Developer/.dual-control is there after Uninstall, holding: $(vm '/bin/ls -A "$HOME/Developer/.dual-control"' |
 		/usr/bin/tr '\n' ' ')"
-	ask "In the VM, open Terminal (Applications > Utilities) and run: rmdir ~/Developer/.dual-control; echo \$? \
-What number did it print?" "rmdir in the VM's Terminal before the copied command printed"
 fi
 
 # macOS 26 does not let the admin prompt delete a user, but the owner's Terminal may: Uninstall then keeps
 # claude-agent hidden and shows one command with a Copy button (D28); since D33 it removes the emptied work area
-# right after the user. The owner runs it by hand, as a person would; the checks below stay strict.
+# right after the user. The owner runs it by hand, as a person would, pasting it with the VM's own clipboard (the
+# host's does not reach the VM, and nothing is typed there, D40). He may skip it: then nothing runs in its place.
+skipped=0
 if vm /usr/bin/id claude-agent >/dev/null 2>&1; then
 	log "note  claude-agent is still there after Uninstall: macOS did not let it delete the user"
 	hidden=$(vm "/usr/bin/dscl . -list /Users IsHidden | /usr/bin/awk '\$1 == \"claude-agent\" { print \$2 }'" \
@@ -288,15 +305,18 @@ if vm /usr/bin/id claude-agent >/dev/null 2>&1; then
 	else
 		log "FAIL  the left claude-agent is not hidden (IsHidden: ${hidden:-none})"
 	fi
-	by_hand "in Dual Control's uninstall view, click Copy next to the command under the remaining step. Open \
-Terminal (Applications > Utilities), paste it, press Return and enter the password (admin). If macOS asks \
-whether Terminal may administer this Mac, allow it (that is for deleting the user)." \
-		"delete claude-agent with the copied command"
-	ask "Which command did the uninstall view offer to copy?" "the copied command"
+	by_hand "open Terminal (Applications > Utilities). For the command under the remaining step in the \
+uninstall view, click Copy in Dual Control, then Cmd+V in the VM's Terminal, press Return and enter the password \
+(admin). If macOS asks whether Terminal may administer this Mac, allow it (that is for deleting the user)." \
+		"delete claude-agent with the copied command" "not run, so claude-agent and the work area may be left"
 fi
 # Over SSH (sshd has Full Disk Access), only for what is still left: earlier, it would remove the folder and hide
-# whether the copied command does.
-if vm '[ -d "$HOME/Developer/.dual-control" ]'; then
+# whether the copied command does. A skipped command is not done over SSH in its place.
+if [ "$skipped" = 1 ]; then
+	if vm '[ -d "$HOME/Developer/.dual-control" ]'; then
+		log "note  ~/Developer/.dual-control is still there: the copied command was skipped, not removed over SSH in its place"
+	fi
+elif vm '[ -d "$HOME/Developer/.dual-control" ]'; then
 	ssh_rmdir=$(vm '/bin/rmdir "$HOME/Developer/.dual-control" 2>&1; echo "status $?"' | /usr/bin/tr '\n' ' ')
 	log "FAIL  ~/Developer/.dual-control was still there after Uninstall and the command; rmdir over SSH: $ssh_rmdir"
 fi
@@ -308,6 +328,18 @@ if vm '/usr/bin/pgrep -x DualControl' >/dev/null 2>&1; then
 else
 	log "ok    Quit Dual Control quit the app"
 fi
+# The app's settings, 3 s after Quit: by then its last removal, after the exit, has run (D42). Which keys are there
+# and when the file last changed, so a run where they come back names what wrote them, and when: here, or later.
+/bin/sleep 3
+vm_input '/bin/sh -s' >"$work/prefs.txt" 2>&1 <<'PREFS' || true
+if /usr/bin/defaults read dev.dualcontrol.app >/dev/null 2>&1; then
+	/usr/bin/defaults read dev.dualcontrol.app | /usr/bin/sed -nE 's/^    ("([^"]*)"|([^ "]+)) = .*/\2\3/p'
+	/usr/bin/stat -f '(file changed %Sm)' "$HOME/Library/Preferences/dev.dualcontrol.app.plist" 2>/dev/null
+else
+	printf 'none\n'
+fi
+PREFS
+log "note  the app's preferences 3 s after Quit: $(/usr/bin/tr '\n' ' ' <"$work/prefs.txt")"
 # The trace ends here. Which processes touched the work area (most calls first), and its last 80 lines: the end of
 # Uninstall's rm and rmdir, and anything after them.
 vm_input '/bin/sh -s' >"$work/trace.txt" 2>&1 <<'TRACE' || true
@@ -362,7 +394,9 @@ left() { printf 'LEFT  %s\n' "$1"; }
 [ -e "$(/usr/bin/dirname "$HOME")/Deleted Users" ] && left "the Deleted Users folder"
 /usr/bin/pgrep -x DualControl >/dev/null 2>&1 && left "a running DualControl"
 [ -e /etc/sudoers.d/dualcontrol ] && left "/etc/sudoers.d/dualcontrol"
-if [ -e "$HOME/Developer/.dual-control" ]; then
+if [ -e "$HOME/Developer/.dual-control" ] && [ -z "$(/usr/bin/sudo -n /bin/ls -A "$HOME/Developer/.dual-control" 2>&1)" ]; then
+	left "~/Developer/.dual-control (empty)"
+elif [ -e "$HOME/Developer/.dual-control" ]; then
 	# What is in it, with owners, flags and ACL entries; as root too, for what the owner cannot read (D30).
 	left "~/Developer/.dual-control, with (sudo ls -laeOR, the first 60 lines):"
 	/usr/bin/sudo -n /bin/ls -laeOR "$HOME/Developer/.dual-control" 2>&1 | /usr/bin/head -n 60 | /usr/bin/sed 's/^/        /'
@@ -383,7 +417,12 @@ if [ -n "$acl" ]; then
 	left "ACL entries in ~/Developer, on $(printf '%s\n' "$acl" | /usr/bin/wc -l | /usr/bin/tr -d ' ') item(s), the first 20:"
 	printf '%s\n' "$acl" | /usr/bin/head -n 20 | /usr/bin/sed 's/^/        /'
 fi
-/usr/bin/defaults read dev.dualcontrol.app >/dev/null 2>&1 && left "the app's preferences"
+if /usr/bin/defaults read dev.dualcontrol.app >/dev/null 2>&1; then
+	# Which keys, and when the file last changed (D42).
+	left "the app's preferences: $(/usr/bin/defaults read dev.dualcontrol.app 2>/dev/null |
+		/usr/bin/sed -nE 's/^    ("([^"]*)"|([^ "]+)) = .*/\2\3/p' | /usr/bin/tr '\n' ' ')$(/usr/bin/stat -f \
+		'(file changed %Sm)' "$HOME/Library/Preferences/dev.dualcontrol.app.plist" 2>/dev/null)"
+fi
 [ -d /Applications/DualControl.app ] && left "/Applications/DualControl.app (not yet in the Trash)"
 # Projects stay: the session folder must still be there.
 [ -d "$HOME/Developer/vm-test" ] || left "~/Developer/vm-test is gone (a project folder must stay)"
@@ -395,6 +434,14 @@ for saved in "$HOME/Documents/Dual Control logs/Uninstall "*.txt; do
 	/usr/bin/sed 's/^/        /' "$saved"
 done
 CHECK
+# A skipped copied command leaves what only it removes: the user, its record and the emptied work area. They are
+# recorded as skipped, not as left; a work area that still holds something stays LEFT.
+if [ "$skipped" = 1 ]; then
+	/usr/bin/sed -E \
+		's/^LEFT  (the claude-agent user|the claude-agent record|~\/Developer\/\.dual-control \(empty\))$/skip  \1 (the copied command was skipped)/' \
+		"$work/left.txt" >"$work/left-skip.txt"
+	/bin/mv "$work/left-skip.txt" "$work/left.txt"
+fi
 if /usr/bin/grep -q '^LEFT' "$work/left.txt"; then
 	log "FAIL  uninstall left something:"
 else

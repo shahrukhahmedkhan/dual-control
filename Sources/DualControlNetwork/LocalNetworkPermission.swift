@@ -4,7 +4,7 @@
     import Foundation
     import Network
 
-    /// D20: whether macOS lets this process reach the local network (Local Network privacy, macOS 15+). There is no
+    /// D20: whether macOS lets this process reach the local network (Local Network privacy). There is no
     /// call that reads the setting, so this opens a UDP connection to a host on this Mac's own network
     /// (`LocalNetworkProbe.target`) and reads whether macOS marks the path as denied. With `ask`, it also sends one
     /// byte to the discard port, which is what makes macOS show its prompt the first time; without it, nothing
@@ -12,7 +12,6 @@
     public enum LocalNetworkPermission {
         /// The current state, waiting at most `timeout` seconds for macOS.
         public static func check(ask: Bool, timeout: TimeInterval = 3) async -> LocalNetworkAccess {
-            guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 15 else { return .notNeeded }
             guard let target = target() else { return .unknown("this Mac is on no local network") }
             let connection = NWConnection(
                 host: NWEndpoint.Host(LocalNetworkProbe.text(target)),

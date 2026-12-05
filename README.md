@@ -9,7 +9,7 @@
   <a href="https://github.com/shahrukhahmedkhan/dual-control/actions/workflows/ci.yml"><img src="https://github.com/shahrukhahmedkhan/dual-control/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://github.com/shahrukhahmedkhan/dual-control/actions/workflows/app.yml"><img src="https://github.com/shahrukhahmedkhan/dual-control/actions/workflows/app.yml/badge.svg?branch=main" alt="macOS"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey" alt="Platform: macOS 14+">
+  <img src="https://img.shields.io/badge/platform-macOS%2026%2B-lightgrey" alt="Platform: macOS 26+">
   <img src="https://img.shields.io/badge/Swift-6.2-orange" alt="Swift 6.2">
 </p>
 
@@ -97,11 +97,11 @@ The macOS-only targets compile to nothing on Linux, so a Linux `swift test` runs
 There are two workflows:
 
 - [CI](.github/workflows/ci.yml), on every push to main and every pull request: swift-format lint and `swift test` in a Linux `swift:6.2` container, and a gitleaks scan of the full history.
-- [macOS](.github/workflows/app.yml), on every push to main and on pull requests that touch the app, the sources or the tests: an unsigned Debug build of the app, and the full `swift test` on macOS 15 with tmux installed.
+- [macOS](.github/workflows/app.yml), on every push to main and on pull requests that touch the app, the sources or the tests: an unsigned Debug build of the app, and the full `swift test` on macOS 26 with tmux installed.
 
 ## Install
 
-Dual Control runs on Apple silicon Macs with macOS 14 or newer.
+Dual Control runs on Apple silicon Macs with macOS 26 or newer.
 
 1. Download Dual Control from [Releases](https://github.com/shahrukhahmedkhan/dual-control/releases) (a signed and notarised DMG, from 1.1.6 on). Drag it to Applications and open it. Or install the same DMG with Homebrew, from the project's own tap:
 
@@ -137,7 +137,7 @@ To work on it: `swift test` (some tests need tmux, `brew install tmux`, and use 
 
 ### Uninstall
 
-**Setup… ▸ Uninstall…** lists everything Set up and the app made, then removes it after one confirmation and one password prompt; your audit logs are kept in `~/Documents/Dual Control logs` unless you choose otherwise. If the app won't open, run `tools/uninstall.sh` (it uses the installed app's own helper, so it needs no Xcode). On macOS 26 the password prompt is not allowed to delete a user, so Uninstall keeps `claude-agent` hidden and ends with one step for you: run `sudo dscl . -delete /Users/claude-agent && rmdir ~/Developer/.dual-control` in Terminal (the window has a Copy button for it; it asks for your password). It deletes only that user, then the folder `~/Developer/.dual-control`, which Uninstall emptied but macOS keeps until the user is gone; `rmdir` removes only an empty folder. Until then that user has no password and no sudo rule, so it cannot log in or act. Details are in [docs/USING.md](docs/USING.md#uninstall).
+**Setup… ▸ Uninstall…** lists everything Set up and the app made, then removes it after one confirmation and one password prompt; your audit logs are kept in `~/Documents/Dual Control logs` unless you choose otherwise. If the app won't open, run `tools/uninstall.sh` (it uses the installed app's own helper, so it needs no Xcode). On macOS 26 the password prompt is not allowed to delete a user, so Uninstall keeps `claude-agent` hidden and ends with one step for you: run `sudo dscl . -delete /Users/claude-agent && for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; rmdir ~/Developer/.dual-control && break; done` in Terminal (the window has a Copy button for it; it asks for your password). It deletes only that user, then the folder `~/Developer/.dual-control`, which Uninstall emptied but macOS keeps until the user is gone; `rmdir` removes only an empty folder, and is tried once a second for up to 10 seconds because macOS lets the folder go a moment after the user. Until then that user has no password and no sudo rule, so it cannot log in or act. Details are in [docs/USING.md](docs/USING.md#uninstall).
 
 Signed releases are built, notarised and checked on clean VMs with the scripts in [tools/release](tools/release/README.md). The maintainer runs them with their own Developer ID; CI never signs.
 

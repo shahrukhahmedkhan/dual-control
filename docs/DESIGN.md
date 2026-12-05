@@ -26,7 +26,7 @@ Before anything runs as the agent, the app runs a self-test as the agent (`Sandb
 
 Until the self-test passes, the session starts in the state "the sandbox self-test has not run", and on a failure the app keeps the reason. While a reason is set, every command and every executable file write is denied with the rule `sandbox.unavailable` and the reason in the result. Anything already waiting for approval is denied, and the last check right before anything runs refuses everything except the serial tools. The shared terminal isn't started, and a running one is stopped. Only the serial tools keep working, because the app opens the ports itself and no agent process is involved.
 
-You'd notice in a few places: the failed check in the setup window, the reason in every tool result the assistant gets, and a `sandboxChecked` entry in the audit log. The sandbox tests in `swift test` would also fail on that Mac. CI runs them on a pinned `macos-15` runner, so it would only show a change in a newer macOS once the runner is moved up.
+You'd notice in a few places: the failed check in the setup window, the reason in every tool result the assistant gets, and a `sandboxChecked` entry in the audit log. The sandbox tests in `swift test` would also fail on that Mac. CI runs them on a pinned `macos-26` runner, so it would only show a change in a newer macOS once the runner is moved up.
 
 The self-test doesn't check reads. Reads of your home folder are also blocked by Unix permissions, so a Seatbelt that stopped enforcing reads wouldn't open your files to the agent. It would still open things outside your home that the profile now keeps out, like `/Volumes` or `/Users/Shared`.
 
@@ -46,4 +46,4 @@ Disk. Each VM needs its own disk image. A Linux image with ESP-IDF and its tools
 
 Toolchains. Inside the guest, the assistant could install whatever a project needs without touching the host, which is the main reason to do this. ESP-IDF has Linux arm64 builds, so a Linux guest covers the embedded work. macOS-only tools like Xcode would need a macOS guest, which is larger and slower, and the macOS licence allows only a small number of macOS VMs per Mac. Installs would still go through the proxy and its host list. The protected toolchain folder could become a read-only share or a read-only disk image, so a project can't change it.
 
-Apple's `container` tool runs each Linux container in its own small VM on the same framework. That may be a quicker way to try this than managing VMs directly. It needs macOS 26, which is to be verified against what the rest of the app supports.
+Apple's `container` tool runs each Linux container in its own small VM on the same framework. That may be a quicker way to try this than managing VMs directly. It needs macOS 26, which the app now needs too.

@@ -1,10 +1,8 @@
-/// D20: macOS Local Network privacy (macOS 15 and newer). The app's LAN forwarders (`net_allow_request`) connect to
+/// D20: macOS Local Network privacy. The app's LAN forwarders (`net_allow_request`) connect to
 /// private addresses as the app, so macOS asks the owner once whether Dual Control may reach the local network. The
 /// setup window asks for it up front with a one-line reason; doctor reports a denial with where to turn it back on.
 /// macOS has no call that reads the setting, so the app probes it (`LocalNetworkProbe` in DualControlNetwork).
 public enum LocalNetworkAccess: Sendable, Equatable {
-    /// macOS 14: there is no Local Network permission.
-    case notNeeded
     /// macOS does not block it: allowed, or (before the owner was asked) not decided yet.
     case notBlocked
     /// The owner turned it off.
@@ -30,7 +28,6 @@ public enum LocalNetworkAccess: Sendable, Equatable {
     public var check: DoctorReport.Check {
         let (passed, detail): (Bool, String) =
             switch self {
-            case .notNeeded: (true, "macOS 14 does not ask for this")
             case .notBlocked: (true, "macOS does not block it")
             case .denied: (false, "macOS blocks Dual Control from the local network")
             case .unknown(let why): (false, "not checked: \(why)")

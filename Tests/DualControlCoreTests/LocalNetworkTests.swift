@@ -45,7 +45,7 @@ func theProbeNeedsALocalNetworkWithRoom(_ address: String, _ mask: String) throw
     #expect(denied.fix?.contains("System Settings > Privacy & Security > Local Network") == true)
     #expect(DoctorReport([denied]).passed)
     #expect(DoctorReport([denied]).notes == [denied])
-    #expect(LocalNetworkAccess.notBlocked.check.passed && LocalNetworkAccess.notNeeded.check.passed)
+    #expect(LocalNetworkAccess.notBlocked.check.passed)
     let unknown = LocalNetworkAccess.unknown("no local network").check
     #expect(!unknown.passed && unknown.fix == nil && unknown.detail == "not checked: no local network")
 }

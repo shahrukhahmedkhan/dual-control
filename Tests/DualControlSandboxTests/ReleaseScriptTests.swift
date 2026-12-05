@@ -297,7 +297,7 @@
         let order = [
             "\"Uninstall\"\n", "if vm /usr/bin/id claude-agent >/dev/null 2>&1; then",
             "the left claude-agent is hidden",
-            "click Copy next to the command", "paste it, press Return", "click Quit Dual Control.",
+            "click Copy in Dual Control, then Cmd+V in the VM's Terminal", "click Quit Dual Control.",
             "/usr/bin/id claude-agent >/dev/null 2>&1 && left \"the claude-agent user\"",
         ]
         var last = script.startIndex
@@ -309,6 +309,39 @@
         for strict in ["the claude-agent record", "Deleted Users", "a running DualControl", "~/Developer/vm-test"] {
             #expect(script.contains(strict), "\(strict)")
         }
+    }
+
+    /// D40: the owner types nothing in the VM (the host's clipboard does not reach it). No step asks for a command
+    /// typed there; the copied command is pasted with the VM's own clipboard, and when it is skipped, nothing is run
+    /// over SSH in its place and what only it removes is recorded as skipped, not as a failure. An empty answer
+    /// about the DMG window is asked again, not recorded.
+    @Test func vmTestAsksForNothingTypedInTheVM() throws {
+        let script = try text(path("vm-test.sh"))
+        #expect(!script.contains("rmdir ~/Developer/.dual-control; echo"))
+        #expect(!script.contains("rmdir in the VM's Terminal"))
+        #expect(!script.contains("What number did it print?"))
+        #expect(!script.contains("Which command did the uninstall view offer to copy?"))
+        #expect(!script.contains("paste it, press Return"))
+        #expect(script.contains("click Copy in Dual Control, then Cmd+V in the VM's Terminal"))
+        // Skipped: logged as skipped, the SSH rmdir only runs when the command was not.
+        #expect(script.contains(#"type "skip" and Enter if you skipped it"#))
+        #expect(script.contains(#"log "skip  $2 ($3)""#))
+        let skipped = try #require(script.range(of: #"if [ "$skipped" = 1 ]; then"#))
+        let sshRmdir = try #require(script.range(of: #"ssh_rmdir=$(vm '/bin/rmdir"#))
+        #expect(skipped.upperBound < sshRmdir.lowerBound)
+        #expect(script.contains("not removed over SSH in its place"))
+        // Leftovers: only the user, its record and an empty work area become "skip"; anything else stays LEFT.
+        #expect(script.contains(#"left "~/Developer/.dual-control (empty)""#))
+        #expect(
+            script.contains(
+                #"s/^LEFT  (the claude-agent user|the claude-agent record|~\/Developer\/\.dual-control \(empty\))$/"#
+                    + #"skip  \1 (the copied command was skipped)/"#
+            )
+        )
+        // The DMG window: asked until answered.
+        #expect(script.contains("ask_until \"Did the DMG window show"))
+        #expect(script.contains(#"while [ -z "$answer" ]; do"#))
+        #expect(!script.contains("\"DMG window as designed\""))
     }
 
     /// D28: Quit Dual Control is checked, Check for Updates and the Local Network prompt are asked about and
@@ -329,6 +362,25 @@
         #expect(!script.contains("/usr/bin/cat"))
     }
 
+    /// D42: on macOS 27 the app's settings were there again at the end. The report names their keys and when the
+    /// file last changed, 3 s after Quit (after the app's removal after the exit) and in the final check, so the
+    /// next run shows what wrote them and when.
+    @Test func vmTestNamesTheSettingsKeysLeft() throws {
+        let script = try text(path("vm-test.sh"))
+        let keys = #"/usr/bin/sed -nE 's/^    ("([^"]*)"|([^ "]+)) = .*/\2\3/p'"#
+        let order = [
+            "Quit Dual Control left the app running", "/bin/sleep 3", keys, "(file changed %Sm)",
+            "the app's preferences 3 s after Quit", "\"app to the Trash\"", "left \"the app's preferences: ", keys,
+            "(file changed %Sm)",
+        ]
+        var last = script.startIndex
+        for step in order {
+            let found = try #require(script.range(of: step, range: last..<script.endIndex), "\(step)")
+            last = found.upperBound
+        }
+        #expect(!script.contains(#"/usr/bin/defaults read dev.dualcontrol.app >/dev/null 2>&1 && left"#))
+    }
+
     /// D25: macOS 27 is one of the versions, with its Cirrus Labs image; anything else is refused before tart runs.
     @Test func vmTestTakesMacOS27() throws {
         let (result, calls, report) = try vmTest("27")
@@ -337,10 +389,15 @@
         #expect(report.contains("on macOS 27 (ghcr.io/cirruslabs/macos-golden-gate-vanilla:latest)"))
         let (refused, none, _) = try vmTest("28")
         #expect(refused.status == 1)
-        #expect(refused.output.contains("vm-test: macOS 28 is not one of 14, 15, 26, 27"))
+        #expect(
+            refused.output.contains("vm-test: macOS 28 is not one of 26, 27 (Dual Control needs macOS 26 or newer)")
+        )
         #expect(none.isEmpty)
+        // D41: 14 and 15 are no longer offered.
+        let (old, oldCalls, _) = try vmTest("15")
+        #expect(old.status == 1 && old.output.contains("vm-test: macOS 15 is not one of 26, 27") && oldCalls.isEmpty)
         let usage = try run("vm-test.sh", [])
-        #expect(usage.status == 2 && usage.output.contains("<14|15|26|27> [--keep]"))
+        #expect(usage.status == 2 && usage.output.contains("<26|27> [--keep]"))
         #expect(try text(path("vm-test.md")).contains("DualControl-<version>.dmg 27\n"))
     }
 
@@ -532,7 +589,7 @@
         let script = try text(path("make-cask.sh"))
         for line in [
             "releases/download/v#{version}/DualControl-#{version}.dmg", "strategy :github_latest", "auto_updates true",
-            "depends_on arch: :arm64", "depends_on macos: :sonoma", "app \"DualControl.app\"",
+            "depends_on arch: :arm64", "depends_on macos: :tahoe", "app \"DualControl.app\"",
             "uninstall quit: \\\"$bundle_id\\\"", "Setup… ▸ Uninstall…",
         ] {
             #expect(script.contains(line), "\(line)")
@@ -556,6 +613,40 @@
         }
         #expect(!readme.contains("tap/dual-control") && !readme.contains("is to follow"))
         #expect(release.contains("gh api -X PUT") && release.contains("homebrew-tap/contents/Casks/dual-control.rb"))
+    }
+
+    /// D41: the app needs macOS 26, and every place that builds for it, checks it or promises it says 26.
+    @Test func theMinimumIsMacOS26Everywhere() throws {
+        func file(_ name: String) throws -> String { try text(repo.appendingPathComponent(name).path) }
+        let project = try file("App/DualControl.xcodeproj/project.pbxproj")
+        let targets = project.split(separator: "\n").filter { $0.contains("MACOSX_DEPLOYMENT_TARGET") }
+        #expect(!targets.isEmpty && targets.allSatisfy { $0.contains("MACOSX_DEPLOYMENT_TARGET = 26.0;") })
+        for (name, line) in [
+            ("Package.swift", "platforms: [.macOS(.v26)]"),
+            ("App/embed-tmux.sh", "deployment=26.0\n"),
+            ("tools/release/common.sh", "floor=26\n"),
+            ("tools/release/common.sh", #"[ "${sdk%%.*}" -ge 26 ]"#),
+            ("tools/release/make-appcast.sh", "<sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>"),
+            ("tools/release/make-cask.sh", "depends_on macos: :tahoe'"),
+            ("tools/install.sh", #"[ "${macos%%.*}" -ge 26 ]"#),
+            ("Sources/DualControlSandbox/DoctorChecks.swift", "version.majorVersion >= 26"),
+            ("Sources/DualControlSandbox/DoctorChecks.swift", #"title: "Apple silicon, macOS 26 or newer""#),
+            ("README.md", "Apple silicon Macs with macOS 26 or newer."),
+            ("README.md", "platform-macOS%2026%2B"),
+            ("tools/release/vm-test.sh", "<26|27>"),
+        ] {
+            #expect(try file(name).contains(line), "\(name): \(line)")
+        }
+        for name in [
+            "Package.swift", "README.md", "docs/USING.md", "tools/install.sh", "tools/release/README.md",
+            "tools/release/vm-test.sh", "tools/release/vm-test.md", "Sources/DualControlCore/LocalNetwork.swift",
+            "Sources/DualControlNetwork/LocalNetworkPermission.swift", "App/DualControlApp/SetupSheet.swift",
+        ] {
+            let body = try file(name)
+            for old in ["macOS 14", "macOS 15", "sonoma", "sequoia", ".v14", "15 and newer", "macOS(.v15)"] {
+                #expect(!body.contains(old), "\(name) still says \(old)")
+            }
+        }
     }
 
     /// Xcode's own signing of the helpers: a timestamp for a real identity, none for ad-hoc.

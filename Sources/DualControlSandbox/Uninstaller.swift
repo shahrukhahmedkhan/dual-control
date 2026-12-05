@@ -284,6 +284,12 @@
             }
         }
 
+        /// Deletes the settings domains once more after this process has exited, however it exits (D42). The program
+        /// waits on a pipe whose write end stays open, on purpose, until the exit. False if it could not start.
+        public func removeSettingsAfterExit() -> Bool {
+            AfterExit.start(guide.settingsRemovalAfterExit) != nil
+        }
+
         private func disconnectClaudeDesktop(_ outcome: inout Outcome, now: Date) {
             let file = ClaudeDesktopConfigFile(home: guide.ownerHome)
             switch file.planDisconnect().flatMap({ plan in file.apply(plan, now: now).map { (plan, $0) } }) {

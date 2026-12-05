@@ -3,7 +3,7 @@
 #
 #     tools/install.sh [--yes]
 #
-# It checks the Mac (Apple silicon, macOS 14 or newer, Xcode 26 or newer), builds the Release app from this checkout,
+# It checks the Mac (Apple silicon, macOS 26 or newer, Xcode 26 or newer), builds the Release app from this checkout,
 # installs it as ~/Applications/DualControl.app, checks it, registers it with Launch Services and opens it on Setup.
 # It never uses sudo. If Dual Control is running, it asks before quitting it, and installs only once it has quit.
 # --yes quits it without asking. Without a terminal to ask on, and without --yes, it stops instead of waiting.
@@ -47,7 +47,7 @@ dest="$home/Applications/DualControl.app"
 # The Mac.
 [ "$(/usr/bin/uname -m)" = arm64 ] || fail "Dual Control runs on Apple silicon Macs only"
 macos=$(/usr/bin/sw_vers -productVersion)
-[ "${macos%%.*}" -ge 14 ] 2>/dev/null || fail "Dual Control needs macOS 14 or newer (this Mac has $macos)"
+[ "${macos%%.*}" -ge 26 ] 2>/dev/null || fail "Dual Control needs macOS 26 or newer (this Mac has $macos)"
 developer=$(/usr/bin/xcode-select -p 2>/dev/null || true)
 case $developer in
 */Contents/Developer) ;;

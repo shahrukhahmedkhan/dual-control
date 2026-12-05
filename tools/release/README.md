@@ -53,7 +53,7 @@ tools/release/build-release.sh <version> [<commit>]
 tools/release/notarize.sh dist/<version>/DualControl.app
 tools/release/make-dmg.sh <version>
 tools/release/notarize.sh dist/<version>/DualControl-<version>.dmg
-tools/release/vm-test.sh dist/<version>/DualControl-<version>.dmg 14   # then 15 and 26; see vm-test.md
+tools/release/vm-test.sh dist/<version>/DualControl-<version>.dmg 26   # then 27; see vm-test.md
 tools/release/make-appcast.sh <version>
 ```
 
@@ -62,7 +62,7 @@ tools/release/make-appcast.sh <version>
   Developer ID build stops on the placeholder). Sparkle ships universal, so it is thinned to arm64. Then it signs
   inside-out: Sparkle's XPC services, `Autoupdate`, `Updater.app` and the framework, then `dualcontrol-shim`,
   `tmux`, then the app. Each part gets `--options runtime --timestamp`, no entitlements, and never `--deep`. Then it
-  checks every Mach-O in the bundle: arm64 only, macOS 14 or newer (Sparkle's: 12, as Sparkle builds them), a recent
+  checks every Mach-O in the bundle: arm64 only, macOS 26 or newer (Sparkle's: 12, as Sparkle builds them), a recent
   SDK, hardened runtime, no entitlements, Developer ID, a timestamp, and one team, plus the update key. A Mach-O it
   does not know stops it. It signs with `DC_SIGN_IDENTITY` (SHA-1 or name) if set, otherwise the one Developer ID
   Application identity in the keychain. `DC_SIGN_IDENTITY=-` makes an ad-hoc test build that cannot be notarised.

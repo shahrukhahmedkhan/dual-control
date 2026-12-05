@@ -26,7 +26,7 @@ if [ $# -eq 1 ]; then
     helpers="$1"
     licenses="$1/Licenses"
     work="${TMPDIR:-/tmp}/dc-tmux-build"
-    deployment=14.0
+    deployment=26.0
 else
     helpers="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
     licenses="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licenses"

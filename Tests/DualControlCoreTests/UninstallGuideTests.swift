@@ -88,13 +88,20 @@ private func guide() throws -> UninstallGuide {
 }
 
 /// D33: when the owner's side kept the emptied work area for the agent's home, the one command deletes the user,
-/// then removes only that empty folder: rmdir, never rm, and only if the user went.
+/// then removes only that empty folder: rmdir, never rm, and only if the user went. D42: macOS lifts its protection
+/// of the folder a moment after the delete, so rmdir is tried for up to 10 seconds, once a second, until it works.
 @Test func aKeptWorkAreaGoesWithTheUserInOneCommand() {
+    let command = UninstallGuide.deleteAgentAndWorkAreaCommand
     #expect(
-        UninstallGuide.deleteAgentAndWorkAreaCommand
-            == "sudo dscl . -delete /Users/claude-agent && rmdir ~/Developer/.dual-control"
+        command
+            == "sudo dscl . -delete /Users/claude-agent && for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; "
+            + "rmdir ~/Developer/.dual-control && break; done"
     )
-    #expect(!UninstallGuide.deleteAgentAndWorkAreaCommand.contains("rm -"))
+    #expect(command.hasPrefix(UninstallGuide.deleteAgentCommand + " && "))
+    #expect(!command.contains("rm -") && !command.contains("\n"))
+    // rmdir is the only thing that touches a file, and sudo only deletes the user.
+    #expect(command.components(separatedBy: "sudo").count == 2)
+    #expect(command.components(separatedBy: "rmdir").count == 2)
     let offered = [UninstallGuide.deleteAgentCommand]
     #expect(UninstallGuide.commands(offered, workAreaKept: false) == offered)
     #expect(UninstallGuide.commands(offered, workAreaKept: true) == [UninstallGuide.deleteAgentAndWorkAreaCommand])
@@ -114,5 +121,25 @@ private func guide() throws -> UninstallGuide {
         let split = UninstallGuide.split(scriptOutput: [line])
         #expect(split.commands.isEmpty, "\(line)")
         #expect(split.done == [line])
+    }
+}
+
+/// D42: on macOS 27 the settings were there again after Uninstall and Quit, so they go once more after the app has
+/// exited: the program waits for end of input (the app holds the other end of the pipe until it exits), a second
+/// more, then deletes only the app's settings domains with `defaults`.
+@Test func theSettingsGoOnceMoreAfterTheAppExits() throws {
+    let argv = try guide().settingsRemovalAfterExit
+    #expect(argv.count == 3 && argv[0] == "/bin/sh" && argv[1] == "-c")
+    #expect(
+        argv[2]
+            == "read -r _; /bin/sleep 1; /usr/bin/defaults delete dev.dualcontrol.app 2>/dev/null; "
+            + "/usr/bin/defaults delete dev.dualcontrol.app.debug 2>/dev/null; exit 0"
+    )
+    // It waits first, and touches nothing but the settings domains.
+    #expect(argv[2].hasPrefix("read -r _; "))
+    #expect(!argv[2].contains("rm ") && !argv[2].contains("sudo") && !argv[2].contains("$"))
+    for domain in try guide().preferenceDomains {
+        #expect(domain.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." })
+        #expect(argv[2].contains("/usr/bin/defaults delete \(domain) 2>/dev/null"))
     }
 }

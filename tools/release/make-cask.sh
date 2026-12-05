@@ -31,9 +31,9 @@ cask="$out/dual-control.rb"
 sha=$(/usr/bin/shasum -a 256 "$dmg" | /usr/bin/awk '{print $1}')
 printf '%s\n' "$sha" | /usr/bin/grep -Eqx '[0-9a-f]{64}' || fail "shasum printed something unexpected: $sha"
 
-# The release URL comes from the cask's own version, so `brew bump-cask-pr` can update it. The app needs macOS 14 and
-# Apple silicon (build-release.sh checks both); `macos: :sonoma` means 14 or newer, and brew style rejects the old
-# ">= :sonoma" form. Sparkle updates it (auto_updates), so brew leaves updates to the app.
+# The release URL comes from the cask's own version, so `brew bump-cask-pr` can update it. The app needs macOS 26 and
+# Apple silicon (build-release.sh checks both); `macos: :tahoe` means 26 or newer, and brew style rejects the old
+# ">= :tahoe" form. Sparkle updates it (auto_updates), so brew leaves updates to the app.
 # `uninstall` only quits the app, and `zap` removes only what the app and macOS keep for it in ~/Library: never the
 # work area in ~/Developer or the logs kept in Documents.
 {
@@ -53,7 +53,7 @@ printf '%s\n' "$sha" | /usr/bin/grep -Eqx '[0-9a-f]{64}' || fail "shasum printed
 	say ''
 	say '  auto_updates true'
 	say '  depends_on arch: :arm64'
-	say '  depends_on macos: :sonoma'
+	say '  depends_on macos: :tahoe'
 	say ''
 	say '  app "DualControl.app"'
 	say ''

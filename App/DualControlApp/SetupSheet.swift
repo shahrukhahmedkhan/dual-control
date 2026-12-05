@@ -247,7 +247,6 @@ struct SetupSheet: View {
 
     @ViewBuilder private var permissionsBody: some View {
         switch setup.localNetwork {
-        case .notNeeded?: Text("macOS 14 asks for no permissions.").foregroundStyle(.secondary)
         case nil: EmptyView()
         default:
             Text("Local Network").bold()

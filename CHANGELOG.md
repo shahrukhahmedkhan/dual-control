@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.9
+
+- Dual Control now needs macOS 26 or newer. 1.1.7 keeps working on macOS 14 and 15, and Macs on those versions are
+  not offered this update.
+- Uninstall: the Terminal command that deletes `claude-agent` now also removes the emptied `~/Developer/.dual-control`
+  reliably. macOS lets that folder go a moment after the user, so `rmdir` is tried once a second for up to 10 seconds.
+- Uninstall leaves no app settings behind on macOS 27: they are deleted once more after the app quits.
+
 ## 1.1.7
 
 - Security: the assistant's programs can no longer get macOS services to connect for them. Before, checking a

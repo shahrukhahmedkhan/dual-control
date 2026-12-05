@@ -100,20 +100,20 @@
             return DoctorReport(checks)
         }
 
-        /// Apple silicon and macOS 14 or newer.
+        /// Apple silicon and macOS 26 or newer.
         static func platform() -> DoctorReport.Check {
             var arm: Int32 = 0
             var size = MemoryLayout<Int32>.size
             let isArm = sysctlbyname("hw.optional.arm64", &arm, &size, nil, 0) == 0 && arm == 1
             let version = ProcessInfo.processInfo.operatingSystemVersion
-            let passed = isArm && version.majorVersion >= 14
+            let passed = isArm && version.majorVersion >= 26
             return DoctorReport.Check(
                 id: "platform",
-                title: "Apple silicon, macOS 14 or newer",
+                title: "Apple silicon, macOS 26 or newer",
                 passed: passed,
                 detail: "\(isArm ? "arm64" : "not Apple silicon"), macOS "
                     + "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)",
-                fix: "Dual Control needs a Mac with Apple silicon and macOS 14 or newer.",
+                fix: "Dual Control needs a Mac with Apple silicon and macOS 26 or newer.",
                 after: [],
                 optional: false
             )

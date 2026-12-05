@@ -156,9 +156,22 @@ public struct UninstallGuide: Sendable, Equatable {
     public static let deleteAgentCommand = "sudo dscl . -delete /Users/\(AgentEnvironment.user)"
     /// The same command when the owner's side had to keep the emptied work area (D33): macOS lets nothing without
     /// Full Disk Access, root included, remove a folder above the home of a user that exists, so the folder goes
-    /// right after the user, as the owner. `rmdir` removes only an empty folder, and only if the user went.
+    /// right after the user, as the owner. `rmdir` removes only an empty folder, and only if the user went. macOS
+    /// lifts that protection a moment after `dscl` returns, not at once (D42: a clean-VM probe without Full Disk
+    /// Access saw EPERM on 2 of 16 tries made right after the delete, and success within about a second each
+    /// time), so `rmdir` is tried once a second, at most 10 times, until it works.
     public static let deleteAgentAndWorkAreaCommand =
-        deleteAgentCommand + " && rmdir ~/\(SessionScope.ceilingFolderName)/\(SessionScope.workAreaFolderName)"
+        deleteAgentCommand + " && for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; rmdir ~/"
+        + "\(SessionScope.ceilingFolderName)/\(SessionScope.workAreaFolderName) && break; done"
+
+    /// After Uninstall, the settings go once more after the app has exited (D42: on macOS 27 they were there again
+    /// after Quit, though the app removed them as the last thing before it exited). Started with its input on a
+    /// pipe the app holds open: it waits for the end of input, that is the app's exit, a second more, and deletes
+    /// only the app's settings domains.
+    public var settingsRemovalAfterExit: [String] {
+        let deletes = preferenceDomains.map { "/usr/bin/defaults delete \($0) 2>/dev/null; " }.joined()
+        return ["/bin/sh", "-c", "read -r _; /bin/sleep 1; " + deletes + "exit 0"]
+    }
 
     /// The commands to offer once the owner's side is done: `deleteAgentCommand` becomes
     /// `deleteAgentAndWorkAreaCommand` if the work area was kept for it; nothing else changes.

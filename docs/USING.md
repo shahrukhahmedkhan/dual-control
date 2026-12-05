@@ -88,10 +88,10 @@ it in the window, in every mode. Claude then uses `127.0.0.1:<port>`, the local 
 gets the device's address directly. Approvals last until Stop or a new session folder. The feed shows every
 connection with its bytes.
 
-On macOS 15 and newer, macOS asks once whether Dual Control may reach your local network. The setup window asks
-for it under **Permissions** with the reason before macOS shows its prompt. If you said no, Check setup says so.
-Turn it back on in System Settings > Privacy & Security > Local Network. Without it, approved devices can't be
-reached; nothing else needs it.
+macOS asks once whether Dual Control may reach your local network. The setup window asks for it under
+**Permissions** with the reason before macOS shows its prompt. If you said no, Check setup says so. Turn it back on
+in System Settings > Privacy & Security > Local Network. Without it, approved devices can't be reached; nothing else
+needs it.
 
 ## Claude Code inside the shared terminal
 
@@ -224,12 +224,13 @@ only after you click **Uninstall**. macOS asks for your password once. In order:
    Applications ▸ Utilities) and run
 
    ```sh
-   sudo dscl . -delete /Users/claude-agent && rmdir ~/Developer/.dual-control
+   sudo dscl . -delete /Users/claude-agent && for i in 1 2 3 4 5 6 7 8 9 10; do sleep 1; rmdir ~/Developer/.dual-control && break; done
    ```
 
    It deletes only that user, then the empty folder `~/Developer/.dual-control`, and asks for your password. macOS
    keeps that folder while the user exists, because the user's home was in it, so Uninstall empties it and leaves
-   the folder itself to this command. `rmdir` removes only an empty folder. If macOS asks whether Terminal may
+   the folder itself to this command. `rmdir` removes only an empty folder; macOS lets the folder go a moment after
+   the user, not at once, so the command tries it once a second for up to 10 seconds. If macOS asks whether Terminal may
    administer this Mac, allow it: that is for deleting the user. Until you run it, `claude-agent` is a hidden standard
    user with no password and no sudo rule, so it cannot log in or act. If you set up again instead, Set up uses it
    as it is.
