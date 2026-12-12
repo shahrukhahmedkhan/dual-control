@@ -364,14 +364,17 @@
 
     /// D42: on macOS 27 the app's settings were there again at the end. The report names their keys and when the
     /// file last changed, 3 s after Quit (after the app's removal after the exit) and in the final check, so the
-    /// next run shows what wrote them and when.
+    /// next run shows what wrote them and when. D43: macOS 27 can keep the file with no keys, which is a note; the
+    /// settings are left only if a key is.
     @Test func vmTestNamesTheSettingsKeysLeft() throws {
         let script = try text(path("vm-test.sh"))
         let keys = #"/usr/bin/sed -nE 's/^    ("([^"]*)"|([^ "]+)) = .*/\2\3/p'"#
         let order = [
-            "Quit Dual Control left the app running", "/bin/sleep 3", keys, "(file changed %Sm)",
-            "the app's preferences 3 s after Quit", "\"app to the Trash\"", "left \"the app's preferences: ", keys,
-            "(file changed %Sm)",
+            "Quit Dual Control left the app running", "/bin/sleep 3", keys, "${keys:-no keys}", "(file changed %Sm)",
+            "the app's preferences 3 s after Quit", "\"app to the Trash\"", keys,
+            #"if [ -n "$prefs_keys" ] || /usr/bin/defaults export dev.dualcontrol.app - 2>/dev/null | /usr/bin/grep -q '<key>'; then"#,
+            "left \"the app's preferences: ", "(file changed %Sm)", #"elif [ -e "$prefs_plist" ]; then"#,
+            "printf 'note  %s\\n' \"the app's preferences file is there with no keys ", "(file changed %Sm)",
         ]
         var last = script.startIndex
         for step in order {

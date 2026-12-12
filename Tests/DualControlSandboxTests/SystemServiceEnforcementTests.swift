@@ -63,9 +63,75 @@
         return false
     }
 
+    /// trustd's log (`log stream --level debug --style ndjson`) from start to `stop()`, line by line.
+    private final class TrustdLogStream: @unchecked Sendable {
+        private let process = Process()
+        private let lock = NSLock()
+        private var lines: [String] = []
+        private var partial = ""
+
+        init() throws {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/log")
+            process.arguments = [
+                "stream", "--level", "debug", "--style", "ndjson", "--predicate", #"process == "trustd""#,
+            ]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            process.standardInput = FileHandle.nullDevice
+            pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                let data = handle.availableData
+                guard let self, !data.isEmpty else { return }
+                lock.withLock {
+                    partial += String(decoding: data, as: UTF8.self)
+                    var parts = partial.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                    partial = parts.removeLast()
+                    lines += parts
+                }
+            }
+            try process.run()
+        }
+
+        var running: Bool { process.isRunning }
+        var captured: [String] { lock.withLock { lines + (partial.isEmpty ? [] : [partial]) } }
+
+        func stop() {
+            if process.isRunning { process.terminate() }
+            process.waitUntilExit()
+        }
+
+        deinit { stop() }
+    }
+
+    /// Runs `argv` through `/bin/sh` printing its pid first, then exec'ing `argv` in the same process, so the pid is
+    /// the one trustd names as its client (`pid(of:)` reads it back).
+    private func withPid(_ argv: [String]) -> [String] {
+        ["/bin/sh", "-c", #"echo "dc-pid $$"; exec "$0" "$@""#] + argv
+    }
+
+    private func pid(of run: SandboxRun) throws -> Int32 {
+        let first = run.output.split(separator: "\n").first { $0.hasPrefix("dc-pid ") }
+        return try #require(first.flatMap { Int32($0.dropFirst("dc-pid ".count)) }, "no pid: \(run.output)")
+    }
+
+    /// Waits up to `seconds` for `done` to hold.
+    private func waitFor(_ seconds: Double, _ done: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            if done() { return true }
+            usleep(100_000)
+        } while Date() < end
+        return done()
+    }
+
     /// trustd fetches a certificate's issuer (AIA) URL for any client that asks it to evaluate the certificate, so
     /// under `(allow default)` a process without network could still send data out in a host name and URL path.
+    /// Proven from trustd's own log, which names each client by pid: no agent process gets an evaluation at all (so
+    /// no fetch of any URL, public or local), and the control outside the agent profiles gets one with a fetch attempt
+    /// for its issuer URL — fetched where trustd fetches local URLs (macOS 26.6 and older), refused by trustd's SSRF
+    /// filter where it doesn't (26.7 and newer). Runs on every macOS; it never skips.
     @Test func trustdFetchesNothingForAnAgentProcess() throws {
+        let build = ProcessInfo.processInfo.operatingSystemVersionString
         let f = try NetFixture()
         let aia = try Listener()
         let token = String(UInt64.random(in: .min ... .max), radix: 16)
@@ -78,46 +144,95 @@
                 extensions: "authorityInfoAccess = caIssuers;URI:http://127.0.0.1:\(aia.port)/\(path)-\(token).cer"
             )
         }
+        let verify = ["verify-cert", "-c"]
+
+        // trustd's log, demonstrably live before the first probe: a marker evaluation outside any sandbox shows up
+        // in it with the marker's pid.
+        let log = try TrustdLogStream()
+        defer { log.stop() }
+        let marker = f.base + "/marker"
+        try FileManager.default.createDirectory(atPath: marker, withIntermediateDirectories: true)
+        try certificate("leaf", in: marker, extensions: "basicConstraints = CA:FALSE")
+        var live = false
+        for _ in 0..<10 where !live {
+            let run = try #require(
+                Subprocess.run(withPid(["/usr/bin/security"] + verify + [marker + "/leaf.pem", "-p", "ssl"]))
+            )
+            let markerPid = try pid(of: run)
+            live = waitFor(2) { TrustdLog.read(log.captured, client: markerPid, issuerPath: "/").evaluations > 0 }
+            if !log.running { break }
+        }
+        try #require(
+            live,
+            """
+            trustd's log could not be read (log stream must run as an admin user, and trustd must log its clients) \
+            on \(build): \(log.captured.prefix(5).joined(separator: "\n"))
+            """
+        )
+
         try aiaCertificate("agent", in: f.scope.root)
         try aiaCertificate("installing", in: staging)
         try FileManager.default.copyItem(atPath: "/usr/bin/security", toPath: f.scope.root + "/certcheck")
         let sandbox = f.sandbox(nil)
-        let verify = ["verify-cert", "-c"]
-        _ = try sandbox.run(
-            ["/usr/bin/security"] + verify + [f.scope.root + "/leaf.pem", "-p", "ssl"],
-            kind: .changing,
-            cwd: f.scope.root
-        )
-        // A copy under another name: no rule may depend on the program's name.
-        _ = try sandbox.run(
-            [f.scope.root + "/certcheck"] + verify + [f.scope.root + "/leaf.pem", "-p", "ssl"],
-            kind: .changing,
-            cwd: f.scope.root
-        )
-        _ = try sandbox.run(
-            ["/usr/bin/security"] + verify + [f.scope.root + "/leaf.pem", "-p", "ssl"],
-            kind: .readOnly,
-            cwd: f.scope.root
-        )
-        _ = try sandbox.run(
-            ["/usr/bin/security"] + verify + [staging + "/leaf.pem", "-p", "ssl"],
-            kind: .installing,
-            cwd: f.scope.root
-        )
-        #expect(!reached(aia, "/agent-\(token)", within: 5), "\(aia.received())")
-        #expect(!reached(aia, "/installing-\(token)", within: 0.1), "\(aia.received())")
+        let agentRuns: [(String, [String], SandboxKind)] = [
+            ("changing", ["/usr/bin/security"] + verify + [f.scope.root + "/leaf.pem", "-p", "ssl"], .changing),
+            // A copy under another name: no rule may depend on the program's name.
+            ("renamed", [f.scope.root + "/certcheck"] + verify + [f.scope.root + "/leaf.pem", "-p", "ssl"], .changing),
+            ("read-only", ["/usr/bin/security"] + verify + [f.scope.root + "/leaf.pem", "-p", "ssl"], .readOnly),
+            ("installing", ["/usr/bin/security"] + verify + [staging + "/leaf.pem", "-p", "ssl"], .installing),
+        ]
+        var agents: [(String, Int32)] = []
+        for (name, argv, kind) in agentRuns {
+            let run = try sandbox.run(withPid(argv), kind: kind, cwd: f.scope.root)
+            agents.append((name, try pid(of: run)))
+        }
 
-        // The control, last so no cache can hide the agent's attempts: with the network rules alone, trustd fetches.
-        // Without it the checks above would prove nothing on this macOS.
+        // The control, last so no cache can hide the agent's attempts: with the network rules alone, trustd
+        // evaluates for it and goes for its issuer URL.
         let control = f.base + "/control"
         try FileManager.default.createDirectory(atPath: control, withIntermediateDirectories: true)
         try aiaCertificate("control", in: control)
-        try tool(
-            [Sandbox.systemSandboxExec, "-p", "(version 1)(allow default)(deny network*)", "/usr/bin/security"]
-                + verify + [control + "/leaf.pem", "-p", "ssl"],
-            cwd: control
+        let probe = try #require(
+            Subprocess.run(
+                [Sandbox.systemSandboxExec, "-p", "(version 1)(allow default)(deny network*)"]
+                    + withPid(["/usr/bin/security"] + verify + [control + "/leaf.pem", "-p", "ssl"]),
+                cwd: control
+            )
         )
-        #expect(reached(aia, "/control-\(token)", within: 10), "the probe no longer makes trustd fetch")
+        let controlPid = try pid(of: probe)
+        func controlLog() -> TrustdLog {
+            TrustdLog.read(log.captured, client: controlPid, issuerPath: "/control-\(token)")
+        }
+        let fetched = waitFor(10) {
+            controlLog().evaluations > 0
+                && (controlLog().fetch == .refusedAsSSRF || reached(aia, "/control-\(token)", within: 0))
+        }
+        // Anything the agent processes made trustd do is in the log by now: it was logged before the control's.
+        // One more second for a late fetch by trustd to reach the listener.
+        usleep(1_000_000)
+        log.stop()
+        let seen = controlLog()
+        let listenerHit = reached(aia, "/control-\(token)", within: 0)
+        #expect(
+            fetched,
+            """
+            the control proves nothing on \(build): trustd evaluations for it \(seen.evaluations) (want 1 or more), \
+            fetch in its log \(String(describing: seen.fetch)), listener got its URL \(listenerHit) (want one of the \
+            two); probe status \(probe.status): \(probe.output)
+            """
+        )
+
+        // The agent check, which must not pass because the log was read wrongly: the same function finds the
+        // control's evaluation.
+        func evaluations(_ pid: Int32) -> Int {
+            TrustdLog.read(log.captured, client: pid, issuerPath: "/\(token)").evaluations
+        }
+        #expect(evaluations(controlPid) > 0, "the agent check cannot see an evaluation in trustd's log on \(build)")
+        for (name, agentPid) in agents {
+            #expect(evaluations(agentPid) == 0, "trustd evaluated for the \(name) agent process (pid \(agentPid))")
+        }
+        #expect(!reached(aia, "/agent-\(token)", within: 0), "\(aia.received())")
+        #expect(!reached(aia, "/installing-\(token)", within: 0), "\(aia.received())")
     }
 
     /// Mach services, asked for directly: the listed ones answer, every other one is refused by the sandbox

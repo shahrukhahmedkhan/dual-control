@@ -6,10 +6,14 @@
     @testable import DualControlStore
 
     private func withDefaults(_ body: (UserDefaults) throws -> Void) throws {
+        try withDefaults { defaults, _ in try body(defaults) }
+    }
+
+    private func withDefaults(_ body: (UserDefaults, String) throws -> Void) throws {
         let suite = "dualcontrol.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        try body(defaults)
+        try body(defaults, suite)
     }
 
     @Test func defaultsWhenNothingIsSaved() throws {
@@ -46,7 +50,7 @@
     }
 
     @Test func theLastSessionFolderIsKeptButNeverTheMode() throws {
-        try withDefaults { defaults in
+        try withDefaults { defaults, suite in
             #expect(SettingsStore(defaults: defaults).lastSessionFolder == nil)
             var store = SettingsStore(defaults: defaults)
             store.lastSessionFolder = "/Users/o/Developer/p"
@@ -58,10 +62,10 @@
                     == RepositoryPolicy(autoPush: true, maxOpenBranches: 3)
             )
             // Nothing about the approval mode is saved: every launch starts in ask-each.
-            // Keys of an untouched suite are the global ones; everything else was written by the store.
-            let empty = try #require(UserDefaults(suiteName: "dualcontrol.tests.untouched"))
-            let baseline = Set(empty.dictionaryRepresentation().keys)
-            let written = Set(defaults.dictionaryRepresentation().keys).subtracting(baseline)
+            // The suite's own domain holds exactly what the store wrote. Not the merged view, which also has the
+            // global and registration domains, where the system may add keys at any time (NSEnableAppKitMenus on
+            // the macos-26 runner, D43).
+            let written = Set(try #require(defaults.persistentDomain(forName: suite)).keys)
             #expect(written == [SettingsStore.lastSessionFolderKey, SettingsStore.repositoryPoliciesKey])
             store.lastSessionFolder = nil
             #expect(SettingsStore(defaults: defaults).lastSessionFolder == nil)

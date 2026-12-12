@@ -333,7 +333,8 @@ fi
 /bin/sleep 3
 vm_input '/bin/sh -s' >"$work/prefs.txt" 2>&1 <<'PREFS' || true
 if /usr/bin/defaults read dev.dualcontrol.app >/dev/null 2>&1; then
-	/usr/bin/defaults read dev.dualcontrol.app | /usr/bin/sed -nE 's/^    ("([^"]*)"|([^ "]+)) = .*/\2\3/p'
+	keys=$(/usr/bin/defaults read dev.dualcontrol.app | /usr/bin/sed -nE 's/^    ("([^"]*)"|([^ "]+)) = .*/\2\3/p')
+	printf '%s\n' "${keys:-no keys}"
 	/usr/bin/stat -f '(file changed %Sm)' "$HOME/Library/Preferences/dev.dualcontrol.app.plist" 2>/dev/null
 else
 	printf 'none\n'
@@ -417,11 +418,17 @@ if [ -n "$acl" ]; then
 	left "ACL entries in ~/Developer, on $(printf '%s\n' "$acl" | /usr/bin/wc -l | /usr/bin/tr -d ' ') item(s), the first 20:"
 	printf '%s\n' "$acl" | /usr/bin/head -n 20 | /usr/bin/sed 's/^/        /'
 fi
-if /usr/bin/defaults read dev.dualcontrol.app >/dev/null 2>&1; then
-	# Which keys, and when the file last changed (D42).
-	left "the app's preferences: $(/usr/bin/defaults read dev.dualcontrol.app 2>/dev/null |
-		/usr/bin/sed -nE 's/^    ("([^"]*)"|([^ "]+)) = .*/\2\3/p' | /usr/bin/tr '\n' ' ')$(/usr/bin/stat -f \
-		'(file changed %Sm)' "$HOME/Library/Preferences/dev.dualcontrol.app.plist" 2>/dev/null)"
+# The app's preferences are left only if a key is (D43): macOS 27 can keep the file with no keys after `defaults
+# delete`, which `defaults read` still reads (as `{}`), and that is noted, not failed. Which keys, and when the file
+# last changed (D42).
+prefs_plist="$HOME/Library/Preferences/dev.dualcontrol.app.plist"
+prefs_keys=$(/usr/bin/defaults read dev.dualcontrol.app 2>/dev/null |
+	/usr/bin/sed -nE 's/^    ("([^"]*)"|([^ "]+)) = .*/\2\3/p' | /usr/bin/tr '\n' ' ')
+if [ -n "$prefs_keys" ] || /usr/bin/defaults export dev.dualcontrol.app - 2>/dev/null | /usr/bin/grep -q '<key>'; then
+	left "the app's preferences: ${prefs_keys:-(keys not listed) }$(/usr/bin/stat -f '(file changed %Sm)' "$prefs_plist" 2>/dev/null)"
+elif [ -e "$prefs_plist" ]; then
+	printf 'note  %s\n' "the app's preferences file is there with no keys $(/usr/bin/stat -f \
+		'(file changed %Sm)' "$prefs_plist" 2>/dev/null)"
 fi
 [ -d /Applications/DualControl.app ] && left "/Applications/DualControl.app (not yet in the Trash)"
 # Projects stay: the session folder must still be there.

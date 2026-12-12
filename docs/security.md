@@ -135,7 +135,11 @@ What it doesn't cover:
   profile now reaches only seven Mach services (logging, notifications, user lookups, preferences, network
   configuration); trustd, background downloads and LaunchServices (`open <url>`) are refused. TLS is verified
   against macOS's CA file (`/private/etc/ssl/cert.pem`), so certificates the owner added to the keychain don't
-  count for the agent. Tests and what remains: [THREAT-MODEL.md](THREAT-MODEL.md), gap 13.
+  count for the agent. The test reads trustd's own log, which names each client by process ID: trustd evaluates
+  nothing for agent processes, and a control outside the agent's rules gets an evaluation and a fetch attempt.
+  From macOS 26.7 trustd itself refuses fetches to loopback and private destinations. That filter does not cover
+  public destinations, and we have not tested whether trustd fetches public URLs there; the rule and the test do not
+  depend on the filter either way. Tests and what remains: [THREAT-MODEL.md](THREAT-MODEL.md), gap 13.
 
 ### Devices on your network
 

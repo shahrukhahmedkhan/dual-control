@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.10
+
+- Uninstall leaves no empty settings file behind on macOS 27.
+
 ## 1.1.9
 
 - Dual Control now needs macOS 26 or newer. 1.1.7 keeps working on macOS 14 and 15, and Macs on those versions are

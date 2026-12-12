@@ -94,7 +94,7 @@ remains), **Open** (no control yet), **Accepted** (known and left, with the reas
 | Sending data out (D7a) | no socket except the proxy; the proxy allows only listed hosts; no DNS | Mitigated: see gap 7 (tunnels to allowed hosts). Gap 13 (system services fetching for the agent): closed |
 | Reaching devices on the LAN (D7b) | only owner-approved private unicast endpoints, through an app forwarder on 127.0.0.1 whose port alone the profile allows; every connection audited (`LANEndpoint.swift`, `LANForwarder.swift`, `Tests/DualControlSandboxTests/LANEndpointEnforcementTests.swift`) | Mitigated: the device itself is reachable as approved (its firmware is the owner's risk); data can leave through it if the device forwards it |
 | DNS as a channel (D7a) | the resolver's socket is out of reach; the proxy decides before it resolves (`GatekeeperProxy.swift:184` before `:219`), so names that aren't allowed are never looked up | Closed: the agent's own lookups, and trustd's for it (next row) |
-| Connections system services make for the agent (D37) | every profile denies Mach lookups except seven services (`SandboxProfile.machServices`); TLS verifies against the system CA file. Kernel tests: the trustd probe reaches nothing, `open <url>` fails, other services are refused (`SystemServiceEnforcementTests`) | Closed (D38). See gap 13 |
+| Connections system services make for the agent (D37) | every profile denies Mach lookups except seven services (`SandboxProfile.machServices`); TLS verifies against the system CA file. Kernel tests: trustd evaluates nothing for the agent (its own log, by pid), `open <url>` fails, other services are refused (`SystemServiceEnforcementTests`) | Closed (D38). See gap 13 |
 | The proxy token | in the agent's environment only; other users can't read it; git is kept from storing it in a keychain | Closed. The agent is allowed to know it. |
 | Environment leaking from the owner | `env -i` + allowlist (`Sandbox.swift:115`, `SandboxProfile.swift:157`); IDF variables validated (`Sources/DualControlCore/IDFEnvironment.swift:52`) | Closed. See gap 6 |
 | Notifications on the lock screen | only the tool name (`App/DualControlApp/AppModel.swift:679`) | Closed |
@@ -434,9 +434,16 @@ rejects, so only the install job sets it (`ESPIDFInstall.swift:79`) and its Pyth
 (`:99`).
 
 *Evidence:* kernel tests in `SystemServiceEnforcementTests`, through `Sandbox` with the real profiles:
-- the D37 probe (and a renamed copy of `security`) in CHANGING, READ-ONLY and INSTALLING reaches nothing; a control
-  run with the network rules alone, last so no cache hides the agent's attempts, still makes trustd fetch, so the
-  test fails if the probe stops proving anything;
+- the D37 probe (and a renamed copy of `security`) in CHANGING, READ-ONLY and INSTALLING gets no evaluation from
+  trustd at all, so no fetch of any URL, public or local. The test reads trustd's own log (`log stream`, so it must
+  run as an admin user), where trustd names each client by pid (`XPC [security[<pid>]/…] operation:
+  trust_evaluate`) and logs any issuer fetch in the same activity; every probe's pid is recorded exactly (`sh` prints
+  its pid, then execs the probe). A control run with the network rules alone, last so no cache hides the agent's
+  attempts, must get an evaluation and a fetch attempt for its issuer URL: the local listener gets the request
+  (macOS 26.6 and older) or trustd logs `skipping SSRF-denied destination for CAIssuerDelegate` (26.7 and newer, see
+  below). The agent check is run on the control's pid too and must find its evaluation, so a log the test reads
+  wrongly fails instead of passing. The test never skips; without a readable log or a control fetch attempt it
+  fails. The log matching has unit tests on synthetic lines (`TrustdLogTests`);
 - direct `bootstrap_look_up` calls: the seven answer; trustd, trustd.agent, TrustEvaluationAgent, nsurlsessiond,
   coreservicesd, launchservicesd, lsd.mapdb, lsd.open, quarantine-resolver, distnoted, SecurityServer, analyticsd
   and a name that does not exist are refused by the sandbox (1100), not reported missing;
@@ -446,6 +453,10 @@ rejects, so only the install job sets it (`ESPIDFInstall.swift:79`) and its Pyth
 - through the real gatekeeper proxy to a local HTTPS server with its own CA: curl, git, pip (as the install job runs
   it) and uv verify and connect; curl with the system CA file refuses the test server, so verification is on.
 With the Mach rules taken out, the trustd, lookup and `open` tests fail.
+
+From macOS 26.7 trustd refuses issuer and OCSP fetches to loopback and private destinations (an SSRF filter; seen
+on 26.7.3, absent on 26.4). The filter does not cover public destinations, and we have not tested whether trustd
+fetches public URLs there. The Mach rules and this test do not depend on the filter either way.
 
 Not separately tested, now covered by the allowlist: cfprefsd and distnoted carry settings and notifications, not
 network (distnoted is no longer reachable; cfprefsd's persistence risk is the Tampering row); configd only reads

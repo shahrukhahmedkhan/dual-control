@@ -126,20 +126,35 @@ private func guide() throws -> UninstallGuide {
 
 /// D42: on macOS 27 the settings were there again after Uninstall and Quit, so they go once more after the app has
 /// exited: the program waits for end of input (the app holds the other end of the pipe until it exits), a second
-/// more, then deletes only the app's settings domains with `defaults`.
+/// more, then deletes only the app's settings domains with `defaults`. D43: macOS 27 keeps a domain's file with no
+/// keys after that, so the file goes too, but only once `defaults` shows the domain empty.
 @Test func theSettingsGoOnceMoreAfterTheAppExits() throws {
     let argv = try guide().settingsRemovalAfterExit
     #expect(argv.count == 3 && argv[0] == "/bin/sh" && argv[1] == "-c")
+    func removal(_ domain: String) -> String {
+        "/usr/bin/defaults delete \(domain) 2>/dev/null; /usr/bin/defaults export \(domain) - 2>/dev/null "
+            + "| /usr/bin/grep -qx '<dict/>' && /bin/rm -f '/Users/alex/Library/Preferences/\(domain).plist'; "
+    }
     #expect(
         argv[2]
-            == "read -r _; /bin/sleep 1; /usr/bin/defaults delete dev.dualcontrol.app 2>/dev/null; "
-            + "/usr/bin/defaults delete dev.dualcontrol.app.debug 2>/dev/null; exit 0"
+            == "read -r _; /bin/sleep 1; " + removal("dev.dualcontrol.app") + removal("dev.dualcontrol.app.debug")
+            + "exit 0"
     )
-    // It waits first, and touches nothing but the settings domains.
+    // It waits first, and touches nothing but the settings domains and their own files in the owner's
+    // Preferences: one plain `rm -f` of an absolute path for each, never recursive.
     #expect(argv[2].hasPrefix("read -r _; "))
-    #expect(!argv[2].contains("rm ") && !argv[2].contains("sudo") && !argv[2].contains("$"))
+    #expect(!argv[2].contains("sudo") && !argv[2].contains("$") && !argv[2].contains("*"))
+    #expect(argv[2].components(separatedBy: "rm ").count - 1 == 2)
+    #expect(argv[2].components(separatedBy: "/bin/rm -f '/Users/alex/Library/Preferences/").count - 1 == 2)
     for domain in try guide().preferenceDomains {
         #expect(domain.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." })
-        #expect(argv[2].contains("/usr/bin/defaults delete \(domain) 2>/dev/null"))
+        #expect(argv[2].contains(removal(domain)))
     }
+}
+
+/// The owner's home reaches the shell only single-quoted.
+@Test func theSettingsFilesPathIsQuoted() throws {
+    let guide = try #require(UninstallGuide(ownerUser: "alex", ownerHome: "/Users/al'ex $x"))
+    let script = guide.settingsRemovalAfterExit[2]
+    #expect(script.contains(#"/bin/rm -f '/Users/al'\''ex $x/Library/Preferences/dev.dualcontrol.app.plist'"#))
 }

@@ -167,10 +167,16 @@ public struct UninstallGuide: Sendable, Equatable {
     /// After Uninstall, the settings go once more after the app has exited (D42: on macOS 27 they were there again
     /// after Quit, though the app removed them as the last thing before it exited). Started with its input on a
     /// pipe the app holds open: it waits for the end of input, that is the app's exit, a second more, and deletes
-    /// only the app's settings domains.
+    /// only the app's settings domains. D43: macOS 27 then keeps a domain's file in the owner's Preferences with no
+    /// keys, so that file is removed too, with `rm -f` of its absolute path, and only when `defaults` shows the domain
+    /// as an empty dictionary.
     public var settingsRemovalAfterExit: [String] {
-        let deletes = preferenceDomains.map { "/usr/bin/defaults delete \($0) 2>/dev/null; " }.joined()
-        return ["/bin/sh", "-c", "read -r _; /bin/sleep 1; " + deletes + "exit 0"]
+        let removals = preferenceDomains.map { domain in
+            "/usr/bin/defaults delete \(domain) 2>/dev/null; /usr/bin/defaults export \(domain) - 2>/dev/null "
+                + "| /usr/bin/grep -qx '<dict/>' && /bin/rm -f "
+                + SetupGuide.quoted(ownerHome + "/Library/Preferences/\(domain).plist") + "; "
+        }
+        return ["/bin/sh", "-c", "read -r _; /bin/sleep 1; " + removals.joined() + "exit 0"]
     }
 
     /// The commands to offer once the owner's side is done: `deleteAgentCommand` becomes
